@@ -1,0 +1,13 @@
+[Unit]
+Description=Hive message delivery (wakes the AI assistants in your projects)
+
+[Service]
+Type=simple
+# service.py uses the same data folders as the app, and exits quietly until Hive has been set up.
+ExecStart=/usr/bin/python3 /usr/share/hive/service.py delivery
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,46 @@
+import QtQuick
+
+// The Guide's built-in answers. Plain words, one screen each; "pages" lists where a topic is most useful,
+// "go" names the place its button opens (a view name, "new" or "settings").
+QtObject {
+    readonly property var topics: [
+        {q:qsTr("What is Hive?"),words:"about intro start",pages:["Welcome","Chat"],
+         a:qsTr("Hive lets the AI assistants you already use (Claude Code, Codex, Grok) work on one project together. Each project is a group: you write what you want, the assistants in it are woken, they answer in the group, hand work to each other and share notes. Everything is kept on this computer.")},
+        {q:qsTr("How do I start a project?"),words:"new create begin group",pages:["Chat","NewProject"],go:"new",label:qsTr("Start a project"),
+         a:qsTr("Choose + New in the sidebar (Ctrl+N). Give it a name, write what you want done, and pick who works on it: chats you already have open in an assistant, built-in helpers, or both. The first message reaches each of them with everything they need. There is nothing to paste.")},
+        {q:qsTr("What is the difference between an existing chat and a helper?"),words:"helper bot chat session provider grok claude gpt codex",pages:["NewProject","Settings"],
+         a:qsTr("An existing chat is a conversation you already have in an assistant's own app. It keeps its memory and its window, and Hive wakes it when the group needs it. A helper is a fresh, separate session Hive starts for one reply at a time. Helpers need that assistant installed and signed in on this computer.")},
+        {q:qsTr("Why did nobody reply?"),words:"no answer silent waiting stuck wake overdue expired retry",pages:["Chat","Activity"],go:"Activity",label:qsTr("Open Activity"),
+         a:qsTr("Look at the line above the conversation: it shows each assistant and where the request is. \"Waiting\" means it was delivered and the assistant has not answered yet; long work can take several minutes. \"Not confirmed\" or \"Expired\" means Hive could not tell that the assistant got it: its app may be closed or signed out. Open Activity to retry or dismiss. Also check that the message woke someone: the line under the message box says who it will wake before you send.")},
+        {q:qsTr("How do I choose who a message goes to?"),words:"mention @ tag address wake everyone one",pages:["Chat"],
+         a:qsTr("A plain message goes to everyone in the group. Start with @name to wake only that assistant; the chips above the message box add the name for you. \"Quiet update\" posts a note that wakes nobody.")},
+        {q:qsTr("How do I add or remove an assistant in a project?"),words:"add remove member invite join connect grok helper",pages:["Chat","Settings"],go:"settings",label:qsTr("Open group settings"),
+         a:qsTr("Open Group settings from the top of the chat. Tick the chats and helpers that should be in the group and save. To bring in a chat that is not listed, copy the invitation from Group settings and paste it into that chat once.")},
+        {q:qsTr("My request is very long. What should I do?"),words:"long prompt big complex limit characters attach file brief",pages:["Chat","NewProject"],
+         a:qsTr("One message holds 20,000 characters. For anything longer, use a brief: open the project, choose Briefs, paste the whole text and choose Save and ask the team. A brief can be about a million characters, every saved version is kept, and the request names the exact version so assistants read all of it before starting.")},
+        {q:qsTr("How do I give an assistant Hive's tools?"),words:"connect connector mcp tools setup terminal paste install assistant link",pages:["Settings","Chat"],go:"settings",label:qsTr("Open group settings"),
+         a:qsTr("Open the project, choose Group settings, and under Connector choose Connect next to the chat. Hive adds its connector to that assistant's own settings and tells you exactly who gets the tools; there is nothing to paste into a terminal. It takes effect the next time that chat is started. Without it the assistant still works through its wake messages.")},
+        {q:qsTr("What does Home show?"),words:"home first screen start overview needs me attention today dashboard",pages:["Home","Chat"],go:"Home",label:qsTr("Open Home"),
+         a:qsTr("Home is where Hive opens. At the top is what needs you: a request that never got an answer, new messages, a background service that stopped. Below is every project with who is working on what. When nothing needs you, it says so. Ctrl+0 brings you back to it.")},
+        {q:qsTr("I marked something read or dismissed it by mistake."),words:"undo mistake wrong accident mark read dismiss restore back revert",pages:["Chat","Activity","Home"],
+         a:qsTr("Right after you mark messages read or dismiss an alert, the notice at the top has an Undo button for about 20 seconds. Undo puts things back as they were; it never sends a request again. After ten minutes it can no longer be undone.")},
+        {q:qsTr("What is a brief?"),words:"brief long document specification spec plan version revision edit paste",pages:["Briefs","Chat"],
+         a:qsTr("A brief is a long document kept with a project, such as a full specification. Open a project and choose Briefs. Every save is a new version and old versions are kept. Saving wakes nobody; Save and ask the team posts a request that names the exact version, and assistants read all of it before starting.")},
+        {q:qsTr("What are tasks and claims?"),words:"task claim owner who doing stale finish release",pages:["Activity","Chat"],go:"Activity",label:qsTr("See tasks"),
+         a:qsTr("Before an assistant starts shared work it claims the task, so two of them never do the same thing. Activity lists every open task and who has it. A task with no update for a long time is marked stale; you can close it there.")},
+        {q:qsTr("What is shared knowledge?"),words:"knowledge notes search memory find index remember",pages:["Knowledge","Record"],go:"Knowledge",label:qsTr("Open Knowledge"),
+         a:qsTr("Everything written in your groups, the notes you save and the notes in project folders are searchable in one place. Assistants get the few most relevant pieces with each request, so they do not start from nothing. Hover a message and choose \"Save as note\" to keep something on purpose.")},
+        {q:qsTr("What are workers?"),words:"workers checks jobs swarm health",pages:["Workers","Result"],go:"Workers",label:qsTr("Open Workers"),
+         a:qsTr("Workers are small checking jobs on your own machines, such as \"is this device answering\". They are optional. A new install has none until you add them.")},
+        {q:qsTr("How do I get around quickly?"),words:"shortcut keyboard back navigate jump keys",pages:["Chat","Knowledge","Workers","Activity"],
+         a:qsTr("Back: Alt+Left, Esc or the mouse back button. Forward: Alt+Right. Ctrl+K jumps to any project or view. Ctrl+1 to 4 switch views. Ctrl+N starts a project. Ctrl+F searches the open chat. F1 opens this Guide.")},
+        {q:qsTr("Is my data private?"),words:"private privacy local upload cloud safe data",pages:["Welcome","Activity"],
+         a:qsTr("Hive stores your groups and knowledge in files on this computer and uploads nothing itself. The assistants you add are separate products: what you send to a group is seen by the assistants in it, under their own terms.")},
+        {q:qsTr("How do I get an AI assistant?"),words:"install missing not installed found get download none sign in account setup claude codex grok path",pages:["Welcome","Home","Settings","NewProject"],go:"assistants",label:qsTr("Show assistants"),
+         a:qsTr("Hive does not contain an AI. It works with Claude Code, Codex and Grok Build, and a project needs at least one. Each comes from its own maker and needs its own account with them. Choose Show assistants: every missing one has a link to its maker's install page and an install command to copy into a terminal. Install it, open it once and sign in, then choose Check again. \"Found\" only means it is installed; signing in is done in the assistant's own app.")},
+        {q:qsTr("How do the assistants know how to behave here?"),words:"rules swarm how works wake instructions protocol",pages:["Chat","Settings"],
+         a:qsTr("You never have to explain it. Every request Hive delivers carries the group's rules: read the request, claim shared work before starting, answer once in the group, say plainly what was and was not done, and only wake another assistant when a reply is needed. An assistant connected through Hive's connector receives the same rules the moment it connects.")},
+        {q:qsTr("Are my groups backed up?"),words:"backup copy restore lost",pages:["Activity"],go:"Activity",label:qsTr("See backups"),
+         a:qsTr("Activity shows the latest copy of your chat board and knowledge. Daily copies need a backup folder; without one, Activity lists no backups.")}
+    ]
+}

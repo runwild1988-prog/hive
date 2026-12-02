@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Prove a built Hive package on a computer that has never seen Hive, without admin rights.
+
+    bin/prove-package [PACKAGE.pkg.tar.zst] [--keep FOLDER]
+
+Unpacks the package, then runs it in a sandbox (bubblewrap): the package's files in place under /usr,
+an empty home, another user name, no network. Inside, tests/package_proof.py walks from first start to a
+first answered request, with a stand-in program in place of an AI assistant. Also scans the package for
+anything belonging to the computer it was built on.
+
+Not covered here, by design: a real assistant, systemd starting the units itself, and pacman install,
+upgrade and removal. Screenshots and service logs go to FOLDER (default: a temporary folder, printed).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def private_words():
+    """Things of this computer and its owner that must never be inside a package."""
+    words = {str(Path.home()), os.environ.get("USER", "")}
+    try:  # the owner's display name, when this computer has a Hive of its own
+        done = subprocess.run([sys.executable, str(ROOT / "bridge.py")], input='{"op":"context"}', capture_output=True, text=True, timeout=30)
+        words.add(json.loads(done.stdout).get("owner", ""))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return {w for w in words if len(w) >= 3}
+
+
+def scan(unpacked):
+    """Files in the package that name this computer, a private network address or a chat identity."""
+    words = private_words()
+    address = re.compile(rb"\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b")
+    identity = re.compile(rb"\bchat-[0-9a-f]{24}\b|\bprofile-[0-9a-f]{32}\b")
+    hits = []
+    for path in sorted(p for p in unpacked.rglob("*") if p.is_file() and not p.name.startswith(".")):
+        data = path.read_bytes()
+        name = str(path.relative_to(unpacked))
+        for word in words:
+            if re.search(rb"(?<![A-Za-z])" + re.escape(word.encode()) + rb"(?![A-Za-z])", data):
+                hits.append(name + ": this computer's " + ("home folder" if "/" in word else "user or owner name"))
+        if not path.suffix == "" or name.startswith("usr/share"):  # the compiled program holds version numbers that look like addresses
+            hits += [name + ": private address " + m.decode() for m in set(address.findall(data))]
+        hits += [name + ": chat identity" for _ in identity.findall(data)[:1]]
+    return hits
+
+
+def main():
+    arguments = sys.argv[1:]
+    keep = None
+    if "--keep" in arguments:
+        keep = Path(arguments.pop(arguments.index("--keep") + 1)).resolve()
+        arguments.remove("--keep")
+    packages = [Path(arguments[0])] if arguments else sorted((ROOT / "pkgbuild").glob("hive-*.pkg.tar.zst"), key=lambda p: p.stat().st_mtime)
+    if not packages or not packages[-1].exists():
+        sys.exit("No package found. Build one first: cd pkgbuild && makepkg -f")
+    package = packages[-1]
+    if not shutil.which("bwrap") or "--overlay-src" not in subprocess.run(["bwrap", "--help"], capture_output=True, text=True).stdout:
+        sys.exit("This check needs bubblewrap 0.11 or newer (the bwrap command).")
+    out = keep or Path(tempfile.mkdtemp(prefix="hive-proof-"))
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="hive-proof-") as work:
+        work = Path(work)
+        unpacked, home = work / "package", work / "home"
+        unpacked.mkdir()
+        home.mkdir()
+        subprocess.run(["tar", "-C", str(unpacked), "-xf", str(package)], check=True)
+        print(f"Package: {package.name}  ({sum(1 for p in unpacked.rglob('*') if p.is_file())} files)")
+        leaks = scan(unpacked)
+        results = [dict(check="package holds nothing of the computer it was built on", ok=not leaks, detail="; ".join(leaks[:8]))]
+        sandbox = ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv",
+                   "--overlay-src", "/usr", "--overlay-src", str(unpacked / "usr"), "--ro-overlay", "/usr",
+                   "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin", "--symlink", "usr/bin", "/sbin",
+                   "--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/home",
+                   "--bind", str(home), "/home/newuser", "--dir", "/proof",
+                   "--ro-bind", str(ROOT / "tests/package_proof.py"), "/proof/package_proof.py",
+                   "--ro-bind", str(ROOT / "tests/standin_assistant.py"), "/proof/standin_assistant.py",
+                   "--bind", str(out), "/proof/out",
+                   "--setenv", "HOME", "/home/newuser", "--setenv", "USER", "newuser", "--setenv", "PATH", "/usr/bin", "--setenv", "LANG", "C.UTF-8",
+                   "--chdir", "/home/newuser", "/usr/bin/python3", "-I", "/proof/package_proof.py"]
+        run = subprocess.run(sandbox, capture_output=True, text=True, timeout=600)
+        kept = []
+        for line in run.stdout.splitlines():
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            kept = item.get("kept", kept)
+            if "check" in item:
+                results.append(item)
+        # The new person's data must not carry anything of this computer either.
+        words = private_words()
+        carried = [f for f in kept if (home / f).is_file() and any(w.encode() in (home / f).read_bytes() for w in words)]
+        results.append(dict(check="the new person's data holds nothing of the build computer", ok=bool(kept) and not carried, detail=carried or ("nothing was kept" if not kept else "")))
+        if run.returncode not in (0, 1) or len(results) < 10:
+            results.append(dict(check="the walk-through ran to the end", ok=False, detail=(run.stderr or run.stdout)[-600:]))
+    bad = [r for r in results if not r["ok"]]
+    for r in results:
+        print(("  ok    " if r["ok"] else "  FAIL  ") + r["check"] + ("" if r["ok"] or not r["detail"] else "\n          " + str(r["detail"])))
+    print(f"\n{len(results) - len(bad)} of {len(results)} checks passed. Screenshots and service logs: {out}")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

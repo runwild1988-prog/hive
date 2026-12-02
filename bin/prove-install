@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Prove a built Hive package as a real install. Needs admin rights (sudo) and changes this computer
+for a few minutes: say so before running it on someone's machine.
+
+    bin/prove-install [PACKAGE.pkg.tar.zst]
+
+What it does, then undoes:
+  1. installs the package with pacman;
+  2. creates a new user account (hivetest) with an empty home and its own systemd user session;
+  3. as that user, runs the same walk as bin/prove-package, except that systemd itself starts the services;
+  4. installs the package again over the running Hive and checks nothing was lost;
+  5. removes the package and checks what is left;
+  6. always: removes the test account, its home and the work folder, and the package if still installed.
+
+Refuses to start if Hive is already installed as a package or the test account exists.
+A stand-in program answers in place of an AI assistant; no real assistant is used.
+"""
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+USER = "hivetest"
+WORK = Path("/var/tmp/hive-install-proof")
+results = []
+
+
+def sudo(*command, check=True, **more):
+    return subprocess.run(["sudo", "-n", *command], capture_output=True, text=True, check=check, **more)
+
+
+def note(name, ok, detail=""):
+    results.append(dict(check=name, ok=bool(ok), detail=str(detail)[:400]))
+
+
+def as_user(uid, script, *arguments, **env):
+    run_dir = f"/run/user/{uid}"
+    settings = dict(HOME=f"/home/{USER}", USER=USER, LOGNAME=USER, PATH="/usr/bin", LANG="C.UTF-8", XDG_RUNTIME_DIR=run_dir,
+                    DBUS_SESSION_BUS_ADDRESS=f"unix:path={run_dir}/bus", **env)
+    done = subprocess.run(["sudo", "-n", "-u", USER, "env", "-i", *[f"{k}={v}" for k, v in settings.items()],
+                           "/usr/bin/sh", "-c", 'cd "$HOME" && exec /usr/bin/python3 -I "$@"', "sh", str(WORK / script), *arguments],
+                          capture_output=True, text=True, timeout=900)
+    seen = 0
+    for line in done.stdout.splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if "check" in item:
+            results.append(item)
+            seen += 1
+    if done.returncode not in (0, 1) or not seen:
+        note(script + " ran to the end", False, (done.stderr or done.stdout)[-600:])
+
+
+def user_exists():
+    try:
+        pwd.getpwnam(USER)
+        return True
+    except KeyError:
+        return False
+
+
+def installed():
+    return subprocess.run(["pacman", "-Q", "hive"], capture_output=True).returncode == 0
+
+
+def clean_up():
+    if user_exists():
+        uid = pwd.getpwnam(USER).pw_uid
+        sudo("loginctl", "disable-linger", USER, check=False)
+        sudo("systemctl", "stop", f"user@{uid}.service", check=False)
+        sudo("loginctl", "terminate-user", USER, check=False)
+        for _ in range(20):
+            if subprocess.run(["pgrep", "-u", str(uid)], capture_output=True).returncode:
+                break
+            time.sleep(0.5)
+        sudo("pkill", "-KILL", "-u", str(uid), check=False)
+        sudo("userdel", "-r", USER, check=False)
+    if installed():
+        sudo("pacman", "-R", "--noconfirm", "hive", check=False)
+    sudo("rm", "-rf", "--", str(WORK), check=False)
+    note("the test account, its home and the package are gone afterwards",
+         not user_exists() and not Path(f"/home/{USER}").exists() and not installed() and not Path("/usr/bin/hive").exists() and not WORK.exists(),
+         dict(user=user_exists(), home=Path(f"/home/{USER}").exists(), package=installed(), work=WORK.exists()))
+
+
+def main():
+    packages = [Path(sys.argv[1])] if sys.argv[1:] else sorted((ROOT / "pkgbuild").glob("hive-*.pkg.tar.zst"), key=lambda p: p.stat().st_mtime)
+    if not packages or not packages[-1].exists():
+        sys.exit("No package found. Build one first: cd pkgbuild && makepkg -f")
+    package = packages[-1].resolve()
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
+        sys.exit("This check needs admin rights (sudo) without a password prompt.")
+    if installed() or user_exists() or Path("/usr/bin/hive").exists() or WORK.exists():
+        sys.exit(f"Refusing to start: Hive is already installed as a package, or the {USER} account or {WORK} exists.")
+    print(f"Package: {package.name}")
+    try:
+        sudo("mkdir", "-p", str(WORK / "skel"), str(WORK / "out"))
+        for name in ("package_proof.py", "standin_assistant.py", "install_after.py"):
+            sudo("install", "-m644", str(ROOT / "tests" / name), str(WORK / name))
+        sudo("install", "-m644", str(package), str(WORK / package.name))
+        done = sudo("pacman", "-U", "--noconfirm", str(WORK / package.name), check=False)
+        note("pacman installs the package", done.returncode == 0 and installed(), (done.stderr or done.stdout)[-400:])
+        owned = subprocess.run(["pacman", "-Qlq", "hive"], capture_output=True, text=True).stdout.split()
+        note("the package only owns files under /usr", bool(owned) and all(f.startswith("/usr/") for f in owned), [f for f in owned if not f.startswith("/usr/")][:5])
+        sudo("useradd", "-m", "-k", str(WORK / "skel"), "-s", "/bin/bash", USER)
+        uid = pwd.getpwnam(USER).pw_uid
+        sudo("chown", "-R", f"{USER}:", str(WORK / "out"))
+        sudo("loginctl", "enable-linger", USER)
+        session = lambda: sudo("test", "-S", f"/run/user/{uid}/systemd/private", check=False).returncode == 0   # only that user may look inside
+        for _ in range(40):
+            if session():
+                break
+            time.sleep(0.5)
+        note("the new account has its own systemd session", session())
+        as_user(uid, "package_proof.py", HIVE_PROOF_REAL="1", HIVE_PROOF_OUT=str(WORK / "out"), HIVE_PROOF_STANDIN=str(WORK / "standin_assistant.py"))
+        done = sudo("pacman", "-U", "--noconfirm", str(WORK / package.name), check=False)
+        note("pacman installs the package again over a running Hive", done.returncode == 0, (done.stderr or done.stdout)[-400:])
+        as_user(uid, "install_after.py", "reinstalled")
+        done = sudo("pacman", "-R", "--noconfirm", "hive", check=False)
+        note("pacman removes the package", done.returncode == 0 and not installed(), (done.stderr or done.stdout)[-400:])
+        as_user(uid, "install_after.py", "removed")
+        keep = Path(os.environ.get("HIVE_PROOF_KEEP", ""))
+        if os.environ.get("HIVE_PROOF_KEEP") and keep.is_dir():
+            for shot in (WORK / "out").glob("*.png"):
+                subprocess.run(["sudo", "-n", "cat", str(shot)], stdout=open(keep / shot.name, "wb"))
+    finally:
+        clean_up()
+    bad = [r for r in results if not r["ok"]]
+    for r in results:
+        print(("  ok    " if r["ok"] else "  FAIL  ") + r["check"] + ("" if r["ok"] or not r["detail"] else "\n          " + str(r["detail"])))
+    print(f"\n{len(results) - len(bad)} of {len(results)} checks passed.")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

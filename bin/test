@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+python -W error::ResourceWarning -m unittest discover -s "$root/tests" -p 'test_bridge.py'
+python -W error::ResourceWarning -m unittest discover -s "$root/tests" -p 'test_mcp.py'
+python -W error::ResourceWarning -m unittest discover -s "$root/tests" -p 'test_heretic.py'
+python -W error::ResourceWarning -m unittest discover -s "$root/tests" -p 'test_portable_workers.py'
+mkdir -p "$root/build/tests"
+cd "$root/build/tests"
+qmake6 "$root/tests/hive_tests.pro"
+make -j4
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 ./hive_tests

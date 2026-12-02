@@ -1,0 +1,26 @@
+#!/bin/sh
+# Copy the two engines Hive needs into DEST/board and DEST/mind: only the parts every install uses,
+# none of the settings, data or checking jobs that belong to the PC Hive was first built on.
+set -eu
+dest=${1:?usage: bundle-runtime DEST}
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# The public source carries both engines in runtime/. On the PC Hive started on they are two folders of their own.
+if [ -d "$root/runtime/board" ] && [ -d "$root/runtime/mind" ]; then
+    own_board=$root/runtime/board; own_mind=$root/runtime/mind
+else
+    own_board=$HOME/Work/common-room; own_mind="$HOME/AI Projects/The Hive Mind"
+fi
+board=${HIVE_ROOM_SOURCE:-$own_board}
+mind=${HIVE_MIND_SOURCE:-$own_mind}
+mkdir -p "$dest/board" "$dest/mind"
+for name in room groups existing replies directory audience awareness attachments tasks health identity bootstrap position backup undo briefs diagnostics; do
+    install -m644 "$board/$name.py" "$dest/board/$name.py"
+done
+chmod 755 "$dest/board/room.py"
+install -m644 "$board/RULES.md" "$dest/board/RULES.md"
+for name in hivedot software wake_brief board_bridge handoffs room_settings discovery inventory_agent snapshots local_backup worker_settings; do
+    install -m644 "$mind/$name.py" "$dest/mind/$name.py"
+done
+
+# Portable worker implementation; personal worker adapters are never bundled.
+install -m644 "$root/portable/workers.py" "$dest/mind/workers.py"

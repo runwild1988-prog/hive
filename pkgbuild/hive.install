@@ -1,0 +1,21 @@
+# Hive's background services belong to each person, not to the system, so pacman cannot manage them by
+# itself. These steps reach everyone who is logged in. Projects and messages are never touched.
+_each_user() {
+    loginctl list-users --no-legend 2>/dev/null | while read -r _uid name _rest; do
+        systemctl --user --machine="$name@.host" "$@" >/dev/null 2>&1 || true
+    done
+}
+
+post_upgrade() {
+    # Running services keep the old program in memory until they are restarted.
+    _each_user try-restart hive-delivery.service
+}
+
+pre_remove() {
+    _each_user disable --now hive-delivery.service hive-knowledge.timer
+}
+
+post_remove() {
+    echo "Hive is removed. Each person's projects and messages are kept in ~/.local/state/hive and"
+    echo "~/.config/hive; delete those folders to remove them too."
+}

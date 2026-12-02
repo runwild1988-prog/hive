@@ -1,0 +1,31 @@
+pkgname=hive
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Lets the AI assistants you already use work together on one project, on your own computer'
+arch=('x86_64')
+url='https://github.com/runwild1988-prog/hive'
+license=('MIT')
+depends=('qt6-declarative' 'qt6-base' 'qt6-wayland' 'python')
+makedepends=('gcc' 'make')
+options=('!debug')
+install=hive.install
+build() {
+    cd "$startdir/.."
+    bin/build
+}
+package() {
+    install -Dm755 "$startdir/../build/hive" "$pkgdir/usr/bin/hive"
+    install -Dm644 "$startdir/../enrollment.py" "$pkgdir/usr/share/hive/enrollment.py"
+    install -Dm644 "$startdir/../bridge.py" "$pkgdir/usr/share/hive/bridge.py"
+    install -Dm755 "$startdir/../mcp_server.py" "$pkgdir/usr/share/hive/mcp_server.py"
+    install -Dm644 "$startdir/../service.py" "$pkgdir/usr/share/hive/service.py"
+    install -Dm644 "$startdir/../heretic.py" "$pkgdir/usr/share/hive/heretic.py"
+    # Both engines, so the app works without any other folder on the computer.
+    "$startdir/../bin/bundle-runtime" "$pkgdir/usr/share/hive/runtime"
+    for unit in hive-delivery.service hive-knowledge.service hive-knowledge.timer; do
+        install -Dm644 "$startdir/../packaging/$unit" "$pkgdir/usr/lib/systemd/user/$unit"
+    done
+    install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/hive/LICENSE"
+    install -Dm644 "$startdir/hive.desktop" "$pkgdir/usr/share/applications/hive.desktop"
+    install -Dm644 "$startdir/../src/assets/hive-bee.png" "$pkgdir/usr/share/icons/hicolor/1024x1024/apps/hive.png"
+}

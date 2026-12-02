@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hive
+Comment=Chats, knowledge and workers in one AI workspace
+Exec=hive
+Icon=hive
+Terminal=false
+Categories=Utility;
+Keywords=HiveChat;Common Room;HiveDot;Hive Mind;Swarm;

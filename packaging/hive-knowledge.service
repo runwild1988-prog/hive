@@ -1,0 +1,8 @@
+[Unit]
+Description=Hive shared knowledge refresh
+
+[Service]
+Type=oneshot
+# service.py uses the same data folders as the app, and exits quietly until Hive has been set up.
+ExecStart=/usr/bin/python3 /usr/share/hive/service.py knowledge
+UMask=0077
