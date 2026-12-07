@@ -6,6 +6,7 @@
 Opens a built package in a sandbox (bubblewrap): the package's files in place under /usr, an empty home,
 another user name, no network. Your own Hive, its projects and your assistants cannot be seen or changed
 from inside. The window is the real app on its first start; close it and the pretend home is deleted.
+Assistants installed on this computer for everyone (under /usr) are hidden in there.
 
 One assistant is there to be found, as on most people's computers: a stand-in program with a chat called
 "Garden planner". It answers a request with one fixed line; no AI runs. --bare leaves it out, to see a
@@ -14,6 +15,8 @@ start shows a Hive that is already set up. --software draws without the graphics
 
 Not the same as a real install: links do not open a browser in here, and nothing is started at login.
 """
+import importlib.machinery
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -22,6 +25,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def no_assistants():
+    """The same hiding of this computer's own assistants that bin/prove-package uses."""
+    loader = importlib.machinery.SourceFileLoader("prove_package", str(ROOT / "bin/prove-package"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("prove_package", loader))
+    loader.exec_module(module)
+    return module.no_assistants()
 
 
 def screen(inside):
@@ -76,7 +87,7 @@ def main():
                    "--overlay-src", "/usr", "--overlay-src", str(unpacked / "usr"), "--ro-overlay", "/usr",
                    "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin", "--symlink", "usr/bin", "/sbin",
                    "--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/home",
-                   "--perms", "0700", "--dir", inside, *binds,
+                   *no_assistants(), "--perms", "0700", "--dir", inside, *binds,
                    "--bind", str(home), "/home/newuser", "--dir", "/preview/bin",
                    "--ro-bind", str(ROOT / "tests/fresh_preview.py"), "/preview/start",
                    "--ro-bind", str(ROOT / "tests/fresh_preview.py"), "/preview/bin/systemctl",

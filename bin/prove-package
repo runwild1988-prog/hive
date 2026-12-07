@@ -23,6 +23,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Assistants' own programs and app shortcuts. A computer used for development often has them installed for
+# everyone, under /usr, which the sandbox shares.
+ASSISTANTS = ("/usr/bin/claude", "/usr/bin/codex", "/usr/bin/grok", "/usr/bin/opencode", "/usr/share/applications/chatgpt.desktop",
+              "/usr/share/applications/grok-bot.desktop", "/usr/share/applications/OpenRouter-Harness.desktop")
+
+
+def no_assistants():
+    """bwrap arguments that turn this computer's own assistants into empty files inside the sandbox: a PC without any."""
+    return [word for path in ASSISTANTS if Path(path).is_file() for word in ("--ro-bind", "/dev/null", path)]
+
+
 def private_words():
     """Things of this computer and its owner that must never be inside a package."""
     words = {str(Path.home()), os.environ.get("USER", "")}
@@ -79,7 +90,7 @@ def main():
                    "--overlay-src", "/usr", "--overlay-src", str(unpacked / "usr"), "--ro-overlay", "/usr",
                    "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin", "--symlink", "usr/bin", "/sbin",
                    "--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/home",
-                   "--bind", str(home), "/home/newuser", "--dir", "/proof",
+                   *no_assistants(), "--bind", str(home), "/home/newuser", "--dir", "/proof",
                    "--ro-bind", str(ROOT / "tests/package_proof.py"), "/proof/package_proof.py",
                    "--ro-bind", str(ROOT / "tests/standin_assistant.py"), "/proof/standin_assistant.py",
                    "--bind", str(out), "/proof/out",
