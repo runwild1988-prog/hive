@@ -9,7 +9,7 @@ HERE=Path(__file__).resolve().parent
 CONFIG_HOME=Path(os.environ.get('XDG_CONFIG_HOME') or HOME/'.config')/'hive'
 STATE_HOME=Path(os.environ.get('XDG_STATE_HOME') or HOME/'.local/state')/'hive'
 # Assistants usually install into the person's own folders, which a desktop launcher's search path can leave out.
-OWN_BIN=('.local/bin','bin','.npm-global/bin','.bun/bin')
+OWN_BIN=('.local/bin','bin','.npm-global/bin','.bun/bin','.opencode/bin','.local/share/mise/shims')
 os.environ['PATH']=os.pathsep.join(dict.fromkeys((os.environ.get('PATH') or '/usr/bin').split(os.pathsep)+[str(HOME/p) for p in OWN_BIN]))
 
 def engine(variable,bundled,original):

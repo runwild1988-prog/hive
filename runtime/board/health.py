@@ -59,16 +59,19 @@ def maintain(db):
     now=time.time()
     for (room,) in db.execute('SELECT id FROM rooms').fetchall():
         cfg=settings(db,room)
-        # A fresh claim made after this request is evidence of ongoing work, not a lost reply.
+        # A fresh claim made after this task root is evidence of work, including follow-ups.
         # Scope by room + participant + message order; old/unrelated claims cannot hide a stall.
         working="""EXISTS(SELECT 1 FROM task_claims c
             JOIN messages m ON m.room=c.room AND m.id=c.claim_id
             LEFT JOIN claim_renewals u ON u.room=c.room AND u.claim_id=c.claim_id
             WHERE c.room=deliveries.room AND c.owner=deliveries.person
-            AND c.claim_id>deliveries.mid
+            AND c.claim_id>deliveries.root
             AND coalesce(u.updated,CAST(strftime('%s',m.created) AS INTEGER))>=?)"""
         cutoff=now-min(cfg['claim_hours'],cfg['expiry_hours'])*3600
-        db.execute("UPDATE deliveries SET detail='Task claimed; awaiting result' WHERE room=? AND state='waiting' AND ticket NOT LIKE 'read-%' AND "+working,(room,cutoff))
+        # A claim can arrive after the timeout, and follow-ups share the original root.
+        # Recover only our timeout warnings, never ambiguous transport errors or owner decisions.
+        db.execute("UPDATE deliveries SET state='waiting',detail='Working on a claimed task; awaiting result' WHERE room=? AND state='unconfirmed' AND detail IN ('Reply or receipt overdue; review before retry','No board reply within 5 minutes') AND ticket NOT LIKE 'read-%' AND "+working,(room,cutoff))
+        db.execute("UPDATE deliveries SET detail='Working on a claimed task; awaiting result' WHERE room=? AND state='waiting' AND ticket NOT LIKE 'read-%' AND "+working,(room,cutoff))
         db.execute("UPDATE deliveries SET state='unconfirmed',detail='Reply or receipt overdue; review before retry' WHERE room=? AND state IN ('sending','waiting') AND started<? AND (ticket LIKE 'read-%' OR NOT "+working+")",(room,now-cfg['reply_timeout'],cutoff))
         db.execute("""UPDATE deliveries SET state='expired',detail='Confirmation expired; history retained; review before retry'
             WHERE room=? AND state='unconfirmed' AND started>0 AND started<?""",(room,now-cfg['expiry_hours']*3600))

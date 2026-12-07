@@ -1,1 +1,1 @@
-<RCC><qresource prefix="/"><file>Main.qml</file><file>Guide.qml</file><file>Heretic.qml</file><file>HelpTopics.qml</file><file>assets/hive-bee.png</file></qresource></RCC>
+<RCC><qresource prefix="/"><file>Main.qml</file><file>Guide.qml</file><file>Heretic.qml</file><file>FirstStart.qml</file><file>HelpTopics.qml</file><file>assets/hive-bee.png</file><file>assets/hive-worker-bee.png</file></qresource></RCC>

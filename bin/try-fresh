@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""See Hive the way a new person does, on this screen, without touching your own Hive.
+
+    bin/try-fresh [PACKAGE.pkg.tar.zst] [--keep FOLDER] [--bare] [--software]
+
+Opens a built package in a sandbox (bubblewrap): the package's files in place under /usr, an empty home,
+another user name, no network. Your own Hive, its projects and your assistants cannot be seen or changed
+from inside. The window is the real app on its first start; close it and the pretend home is deleted.
+
+One assistant is there to be found, as on most people's computers: a stand-in program with a chat called
+"Garden planner". It answers a request with one fixed line; no AI runs. --bare leaves it out, to see a
+computer with no assistant at all. --keep FOLDER uses that folder as the home and keeps it, so a second
+start shows a Hive that is already set up. --software draws without the graphics card.
+
+Not the same as a real install: links do not open a browser in here, and nothing is started at login.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def screen(inside):
+    """What the sandbox needs to draw on this screen: (bwrap arguments, environment)."""
+    runtime, wayland, x11 = os.environ.get("XDG_RUNTIME_DIR", ""), os.environ.get("WAYLAND_DISPLAY", ""), os.environ.get("DISPLAY", "")
+    if wayland and Path(runtime, wayland).exists():
+        return ["--ro-bind", str(Path(runtime, wayland)), f"{inside}/{wayland}"], {"WAYLAND_DISPLAY": wayland, "QT_QPA_PLATFORM": "wayland"}
+    if x11 and Path("/tmp/.X11-unix").exists():
+        binds, env = ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"], {"DISPLAY": x11, "QT_QPA_PLATFORM": "xcb"}
+        key = os.environ.get("XAUTHORITY", str(Path.home() / ".Xauthority"))
+        if Path(key).is_file():
+            binds += ["--ro-bind", key, f"{inside}/Xauthority"]
+            env["XAUTHORITY"] = f"{inside}/Xauthority"
+        return binds, env
+    sys.exit("No screen to open the window on (neither WAYLAND_DISPLAY nor DISPLAY is set).")
+
+
+def main():
+    arguments = sys.argv[1:]
+    if "-h" in arguments or "--help" in arguments:
+        sys.exit(__doc__)
+    keep = None
+    if "--keep" in arguments:
+        keep = Path(arguments.pop(arguments.index("--keep") + 1)).resolve()
+        arguments.remove("--keep")
+    bare, software = "--bare" in arguments, "--software" in arguments
+    arguments = [a for a in arguments if a not in ("--bare", "--software")]
+    packages = [Path(arguments[0])] if arguments else sorted((ROOT / "pkgbuild").glob("hive-*.pkg.tar.zst"), key=lambda p: p.stat().st_mtime)
+    if not packages or not packages[-1].exists():
+        sys.exit("No package found. Build one first: cd pkgbuild && makepkg -f")
+    package = packages[-1]
+    if keep and (keep == Path.home() or keep in Path.home().parents or keep in ROOT.parents or keep == ROOT):
+        sys.exit("--keep needs a folder of its own, not your home folder or this one.")
+    if not shutil.which("bwrap") or "--overlay-src" not in subprocess.run(["bwrap", "--help"], capture_output=True, text=True).stdout:
+        sys.exit("This needs bubblewrap 0.11 or newer (the bwrap command).")
+    inside = f"/run/user/{os.getuid()}"
+    binds, env = screen(inside)
+    if software:
+        env["QT_QUICK_BACKEND"] = "software"
+    else:   # the graphics card, when there is one
+        binds += ["--ro-bind", "/sys", "/sys"]
+        for device in [Path("/dev/dri"), *sorted(Path("/dev").glob("nvidia*"))]:
+            binds += ["--dev-bind-try", str(device), str(device)]
+    with tempfile.TemporaryDirectory(prefix="hive-fresh-") as work:
+        work = Path(work)
+        unpacked, home = work / "package", keep or work / "home"
+        unpacked.mkdir()
+        home.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-C", str(unpacked), "-xf", str(package)], check=True)
+        env.update(HOME="/home/newuser", USER="newuser", PATH="/preview/bin:/usr/bin", LANG="C.UTF-8", XDG_RUNTIME_DIR=inside)
+        sandbox = ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv",
+                   "--overlay-src", "/usr", "--overlay-src", str(unpacked / "usr"), "--ro-overlay", "/usr",
+                   "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin", "--symlink", "usr/bin", "/sbin",
+                   "--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/home",
+                   "--perms", "0700", "--dir", inside, *binds,
+                   "--bind", str(home), "/home/newuser", "--dir", "/preview/bin",
+                   "--ro-bind", str(ROOT / "tests/fresh_preview.py"), "/preview/start",
+                   "--ro-bind", str(ROOT / "tests/fresh_preview.py"), "/preview/bin/systemctl",
+                   "--ro-bind", str(ROOT / "tests/standin_assistant.py"), "/preview/standin_assistant.py"]
+        for name, value in env.items():
+            sandbox += ["--setenv", name, value]
+        sandbox += ["--chdir", "/home/newuser", "/usr/bin/python3", "-I", "/preview/start", *(["--bare"] if bare else [])]
+        print(f"Opening {package.name} as a new person would see it. Close the window to end.")
+        print("In here: " + ("no AI assistant is installed." if bare else 'one stand-in assistant with a chat called "Garden planner" (fixed answers, no AI).'))
+        done = subprocess.run(sandbox)
+        print(f"The pretend home is kept in {home}" if keep else "The pretend home is deleted.")
+    sys.exit(done.returncode)
+
+
+if __name__ == "__main__":
+    main()

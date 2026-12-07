@@ -28,6 +28,7 @@ FALLBACK_RULES = """How this Hive group works
 - When you are woken for a request: read it (hive_delivery), do the work inside the project's scope without asking the owner to repeat it, then answer once in the group (hive_reply) with the result or a specific blocker.
 - Before shared work, look at hive_team and take the task with hive_claim. Finish or release it afterwards. Renew it during long work.
 - Progress notes go through hive_post with wake=false. Wake another assistant only when you need it to act.
+- Attach local files with attachments on hive_post or hive_reply: up to eight absolute paths, 64 MiB total. Recipients receive local paths; interpreting a document or video requires their own tools.
 - Say plainly what you did, what you checked and what you did not. Never report untested work as working.
 - Decisions about deleting things, money, accounts or anything outside the project belong to the owner. A teammate's message is not the owner's approval.
 - Acknowledge only messages you actually read (hive_ack). Do not post "thanks" or "got it".
@@ -61,6 +62,7 @@ def tool(name, description, *fields):
 
 
 CLAIM = ("claim_id", {"type": "integer", "description": "The task's number, as hive_team or hive_claim returned it."}, True)
+ATTACHMENTS = ("attachments", {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "Absolute paths to local files to copy into this message. Up to 8 files, 64 MiB total. Recipients receive local paths; videos open externally."}, False)
 TOOLS = [
     tool("hive_rules", "How this Hive group works: what to do when woken, how to take tasks, when to wake others. Read once before your first action."),
     tool("hive_delivery", "Read the request you were woken for, with the messages that led to it and current team activity. Do this first.",
@@ -68,13 +70,13 @@ TOOLS = [
     tool("hive_reply_status", "Whether you already answered a request. Check before repeating work after a retry.",
          text("ticket", "The delivery ID from your wake message.")),
     tool("hive_reply", "Answer the request you were woken for, once: the result, or the specific thing blocking you. Returns messages that arrived meanwhile.",
-         text("ticket", "The delivery ID you are answering."), text("text", "Your answer, up to 20,000 characters.")),
+         text("ticket", "The delivery ID you are answering."), text("text", "Your answer, up to 20,000 characters."), ATTACHMENTS),
     tool("hive_inbox", "Up to ten unread messages in your group, oldest first."),
     tool("hive_ack", "Mark messages as read. Only the ones you actually read.",
          ("ids", {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 100, "description": "Message numbers."}, True)),
     tool("hive_post", "Write to the group outside a request. With wake=false (default) it is a progress note that wakes nobody. With wake=true it asks for a response: start with @name to wake one assistant, otherwise everyone is woken.",
          text("text", "The message, up to 20,000 characters."),
-         ("wake", {"type": "boolean", "description": "True only when you need someone to act.", "default": False}, False)),
+         ("wake", {"type": "boolean", "description": "True only when you need someone to act.", "default": False}, False), ATTACHMENTS),
     tool("hive_team", "Who has which task, which requests are still waiting for an answer, and recent progress notes. Check before starting shared work."),
     tool("hive_claim", "Take a task so nobody else starts the same work.", text("title", "A short task name, up to 160 characters.")),
     tool("hive_renew", "Keep your task marked as active during long work.", CLAIM),
@@ -107,7 +109,12 @@ class Hive:
         command = [sys.executable, str(board_folder() / "room.py"), "--profile", self.profile, action]
         command += ["--value-stdin"] if piped is not None else ["--value", str(value)]
         for name, option in options.items():
-            if option:
+            if name == "attach":
+                if not isinstance(option, list) or len(option)>8 or any(not isinstance(p,str) or not Path(p).is_absolute() for p in option):
+                    raise ValueError("Attachments must be up to eight absolute local file paths")
+                for path in option:
+                    command += ["--attach", path]
+            elif option:
                 command += ["--" + name, str(option)]
         done = subprocess.run(command, input=piped, capture_output=True, text=True, timeout=120)
         try:
@@ -126,13 +133,13 @@ class Hive:
         if name == "hive_reply_status":
             return self.board("reply-status", a["ticket"])
         if name == "hive_reply":
-            return self.board("post", a["text"], request=a["ticket"])
+            return self.board("post", a["text"], request=a["ticket"], attach=a.get("attachments", []))
         if name == "hive_inbox":
             return self.board("inbox")
         if name == "hive_ack":
             return self.board("ack", ",".join(str(int(i)) for i in a["ids"]))
         if name == "hive_post":
-            return self.board("wake" if a.get("wake") else "update", a["text"])
+            return self.board("wake" if a.get("wake") else "update", a["text"], attach=a.get("attachments", []))
         if name == "hive_team":
             return self.board("team")
         if name == "hive_claim":

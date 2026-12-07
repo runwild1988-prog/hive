@@ -12,6 +12,8 @@ Rectangle {
     property string chat:""
     property string model:""
     property string note:qsTr("Cloud coding, inside Hive. Connect an account, pick a model, start a chat.")
+    property bool engineReady:false
+    property string engineHelp:qsTr("Checking the cloud coding engine…")
     property bool configuring:true
     property bool pending:false
     property bool working:false
@@ -35,13 +37,15 @@ Rectangle {
         chat=value;configuring=false;messages=[];permissions=[];ticket="";input.text=(backend.draft("heretic:"+chat).text || "");read()
     }
     onVisibleChanged:{if(visible)ask("catalog");else connect.close()}
-    Timer {interval:5000;repeat:true;running:root.visible && !!root.chat;onTriggered:root.read()}
+    Timer {interval:5000;repeat:true;running:root.visible && root.engineReady && !!root.chat;onTriggered:root.read()}
     Connections {
         target:backend
         function onResult(tag,json){
             if(!tag.startsWith("heretic-"))return
             let action=tag.slice(8),v=JSON.parse(json)
             if(action!=="read" && action!=="stop")root.pending=false
+            if(typeof v.available!=="undefined")root.engineReady=v.available
+            if(v.message){root.engineHelp=v.message;root.note=v.message}
             if(v.error){root.note=v.error;return}
             if(v.models)root.catalog=v.models
             if(v.chats)root.chats=v.chats
@@ -65,19 +69,31 @@ Rectangle {
             Label {text:"HERETIC / CLOUD";color:"#b4ff57";font.pixelSize:22;font.bold:true;font.letterSpacing:2}
             Flow {Layout.fillWidth:true;Layout.minimumWidth:0;spacing:6
             Button {text:root.configuring?qsTr("Hide setup"):qsTr("Models / new chat");onClicked:root.configuring=!root.configuring}
-            Button {objectName:"hereticConnect";text:qsTr("Connect account");onClicked:connect.open()}
-            Button {text:qsTr("CCW extras ↗");ToolTip.visible:hovered;ToolTip.text:qsTr("Open the optional CCW media, model lab and spending tools");onClicked:if(!backend.openProvider("ccw"))root.note=qsTr("The optional CCW app is not installed on this computer.")}
+            Button {objectName:"hereticConnect";text:qsTr("Connect account");enabled:root.engineReady;onClicked:connect.open()}
+            Button {objectName:"ccwExtras";visible:root.visible && backend.providerAvailable("ccw");text:qsTr("CCW extras ↗");ToolTip.visible:hovered;ToolTip.text:qsTr("Open the optional CCW media, model lab and spending tools");onClicked:if(!backend.openProvider("ccw"))root.note=qsTr("The optional CCW app is not installed on this computer.")}
             Button {text:qsTr("Refresh models");enabled:!root.pending;onClicked:root.ask("catalog")}
             }
         }
-        Label {visible:root.configuring;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:"#bbaccd";text:qsTr("1  Connect NanoGPT or OpenRouter   →   2  Choose a cloud model   →   3  Start a chat. No local model downloads.")}
-        RowLayout {visible:root.configuring;Layout.fillWidth:true
+        ColumnLayout {
+            objectName:"hereticSetup";visible:!root.engineReady;Layout.fillWidth:true;spacing:10
+            Label {Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#f0eaff";text:root.engineHelp}
+            Label {Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#bbaccd";text:qsTr("1. Install OpenCode 2 using its official guide. The copied npm command requires Node.js/npm.
+2. Choose Check again here—no Hive restart needed.
+3. Connect a funded NanoGPT or OpenRouter account, then pick a cloud model.")}
+            Flow {Layout.fillWidth:true;spacing:8
+                Button {text:qsTr("Installation guide ↗");onClicked:backend.open("https://opencode.ai/docs")}
+                Button {text:qsTr("Copy install command");onClicked:{backend.copy("npm install -g @opencode/cli");root.note=qsTr("Copied. Run once in your terminal, then choose Check again.")}}
+                Button {objectName:"hereticCheckAgain";text:qsTr("Check again");enabled:!root.pending;onClicked:root.ask("catalog")}
+            }
+        }
+        Label {visible:root.configuring && root.engineReady;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:"#bbaccd";text:qsTr("1  Connect NanoGPT or OpenRouter   →   2  Choose a cloud model   →   3  Start a chat. No local model downloads.")}
+        RowLayout {visible:root.configuring && root.engineReady;Layout.fillWidth:true
             TextField {id:search;Layout.fillWidth:true;Layout.minimumWidth:0;placeholderText:qsTr("Search cloud models…")}
             CheckBox {id:onlyUncensored;objectName:"hereticFilter";checked:true;text:qsTr("Uncensored only")}
         }
-        ComboBox {id:picker;visible:root.configuring;objectName:"hereticModels";Layout.fillWidth:true;Layout.minimumWidth:0;model:root.filtered;textRole:"label";valueRole:"id"}
-        Label {visible:root.configuring;Layout.fillWidth:true;Layout.minimumWidth:0;color:"#bbaccd";wrapMode:Text.Wrap;text:root.filtered.length?((root.filtered[picker.currentIndex] || {}).tools?"":qsTr("Chat-only model: choose a tool-capable model for coding. "))+((root.filtered[picker.currentIndex] || {}).price || ""):qsTr("No matching connected models. Connect an account or turn off the filter. Labels reflect model names, not a guarantee of behavior.")}
-        RowLayout {visible:root.configuring;Layout.fillWidth:true
+        ComboBox {id:picker;visible:root.configuring && root.engineReady;objectName:"hereticModels";Layout.fillWidth:true;Layout.minimumWidth:0;model:root.filtered;textRole:"label";valueRole:"id"}
+        Label {visible:root.configuring && root.engineReady;Layout.fillWidth:true;Layout.minimumWidth:0;color:"#bbaccd";wrapMode:Text.Wrap;text:root.filtered.length?((root.filtered[picker.currentIndex] || {}).tools?"":qsTr("Chat-only model: choose a tool-capable model for coding. "))+((root.filtered[picker.currentIndex] || {}).price || ""):qsTr("No matching connected models. Connect an account or turn off the filter. Labels reflect model names, not a guarantee of behavior.")}
+        RowLayout {visible:root.configuring && root.engineReady;Layout.fillWidth:true
             TextField {id:folder;Layout.fillWidth:true;Layout.minimumWidth:0;placeholderText:qsTr("Workspace folder (blank: ~/Hive Projects/Heretic)")}
             Button {objectName:"hereticNew";text:qsTr("New chat");enabled:!root.pending && picker.currentIndex>=0 && !!(root.filtered[picker.currentIndex] || {}).tools;onClicked:{if(!root.newTicket)root.newTicket=root.id();root.ask("new",{model:picker.currentValue,folder:folder.text,request:root.newTicket})}}
             Button {text:qsTr("Use model");enabled:!!root.chat && !root.pending && !root.working && picker.currentIndex>=0 && !!(root.filtered[picker.currentIndex] || {}).tools;onClicked:root.ask("model",{chat:root.chat,model:picker.currentValue})}
@@ -108,7 +124,7 @@ Rectangle {
             TextArea {id:input;objectName:"hereticInput";placeholderText:qsTr("Give this model a task…");wrapMode:TextEdit.Wrap;enabled:!!root.chat;onTextChanged:{if(text!==root.sendingText)root.ticket="";if(root.chat)backend.saveDraft("heretic:"+root.chat,text,[],root.ticket,false)}}
         }
         RowLayout {visible:!!root.chat && !root.configuring;Layout.fillWidth:true
-            Button {objectName:"hereticSend";text:qsTr("Send task");highlighted:true;enabled:!!root.chat && !!input.text.trim() && !root.pending;onClicked:{if(!root.ticket)root.ticket=root.id();root.sendingText=input.text;root.sendingChat=root.chat;root.ask("send",{chat:root.chat,text:input.text,request:root.ticket})}}
+            Button {objectName:"hereticSend";text:qsTr("Send task");highlighted:true;enabled:root.engineReady && !!root.chat && !!input.text.trim() && !root.pending;onClicked:{if(!root.ticket)root.ticket=root.id();root.sendingText=input.text;root.sendingChat=root.chat;root.ask("send",{chat:root.chat,text:input.text,request:root.ticket})}}
             Button {objectName:"hereticStop";text:qsTr("Stop");enabled:!!root.chat;onClicked:backend.request("heretic-stop",{op:"heretic",action:"stop",chat:root.chat})}
             Label {Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:"#bbaccd";text:qsTr("Uses your provider balance. Tool approvals appear here; your account and engine rules still apply.")}
         }

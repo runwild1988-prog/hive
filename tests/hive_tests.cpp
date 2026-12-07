@@ -1,3 +1,4 @@
+#include <QScopeGuard>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QtTest>
@@ -38,6 +39,29 @@ private slots:
   // A write-ahead file that appears later is picked up too.
   {QFile f(path+"-wal");QVERIFY(f.open(QIODevice::WriteOnly));f.write("c");}QTRY_VERIFY(changed.count()>seen);seen=changed.count();
   {QFile f(path+"-wal");QVERIFY(f.open(QIODevice::Append));f.write("d");}QTRY_VERIFY(changed.count()>seen);
+ }
+ void optionalDesktopAppsMustExistAndBeRunnable(){
+  auto oldHome=qgetenv("XDG_DATA_HOME"),oldDirs=qgetenv("XDG_DATA_DIRS");
+  auto restore=qScopeGuard([&]{qputenv("XDG_DATA_HOME",oldHome);qputenv("XDG_DATA_DIRS",oldDirs);});
+  QTemporaryDir data;QVERIFY(data.isValid());qputenv("XDG_DATA_HOME",data.path().toUtf8());qputenv("XDG_DATA_DIRS",data.path().toUtf8());QDir().mkpath(data.filePath("applications"));
+  Backend b;QVERIFY(!b.providerAvailable("ccw"));QVERIFY(!b.providerAvailable("codex"));QVERIFY(!b.providerAvailable("grok"));
+  auto path=data.filePath("applications/OpenRouter-Harness.desktop");
+  {QFile f(path);QVERIFY(f.open(QIODevice::WriteOnly));f.write("[Desktop Entry]\nType=Application\nNoDisplay=true\nExec=/bin/true\n");}
+  QVERIFY(b.providerAvailable("ccw"));
+  {QFile f(path);QVERIFY(f.open(QIODevice::WriteOnly));f.write("[Desktop Entry]\nType=Application\nExec=/missing-application\n");}
+  QVERIFY(!b.providerAvailable("ccw"));
+ }
+ void hereticGuidesFreshInstallAndRechecks(){
+  Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_VERIFY(w->property("started").toBool());
+  w->setProperty("jokerMode",true);QMetaObject::invokeMethod(w,"showPage",Q_ARG(QVariant,"Heretic"));
+  auto panel=w->findChild<QObject*>("hereticWorkspace");QVERIFY(panel);QTRY_VERIFY(!panel->property("pending").toBool());
+  b.result("heretic-catalog",QStringLiteral("{\"available\":false,\"message\":\"Install OpenCode 2\"}"));
+  auto setup=w->findChild<QQuickItem*>("hereticSetup");QVERIFY(setup);QVERIFY(setup->isVisible());
+  QVERIFY(!w->findChild<QQuickItem*>("hereticConnect")->isEnabled());
+  QMetaObject::invokeMethod(w->findChild<QObject*>("hereticCheckAgain"),"clicked");
+  QTRY_VERIFY(panel->property("engineReady").toBool());QVERIFY(!setup->isVisible());
+  w->setProperty("jokerMode",false);
  }
  void rejectUnsafeOpenScheme(){Backend b;QVERIFY(!b.open("javascript:alert(1)"));}
  void formattingNeverLoadsAnything(){
@@ -215,11 +239,28 @@ private slots:
   QFile seen(log.fileName());QVERIFY(seen.open(QIODevice::ReadOnly));QVERIFY(seen.readAll().contains("\"tokens\": [\"take-back\"]"));
   QCOMPARE(w->property("undoTokens").toList().size(),0);qunsetenv("HIVE_FIXTURE_LOG");
  }
+ void firstStartArrivalPlaysOnceAndRespectsReducedMotion(){
+  QTemporaryDir tmp;QVERIFY(tmp.isValid());qputenv("HIVE_FIXTURE_NEW",tmp.filePath("set-up").toUtf8());
+  {Backend b;b.setPreference("reducedMotion","");QQmlApplicationEngine engine;engine.rootContext()->setContextProperty("backend",&b);engine.load(QUrl("qrc:/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
+   auto w=qobject_cast<QQuickWindow*>(engine.rootObjects().first());QVERIFY(w);auto intro=w->findChild<QQuickItem*>("firstStart");QVERIFY(intro);QVERIFY(!intro->isVisible());
+   QTRY_VERIFY(intro->property("playing").toBool());QTRY_VERIFY(intro->property("hinted").toBool());
+   // It ends by itself, leaves the setup form with the name field ready, and does not come back.
+   QTRY_VERIFY_WITH_TIMEOUT(!intro->property("playing").toBool(),8000);QVERIFY(!intro->isVisible());QCOMPARE(w->property("page").toString(),QString("Welcome"));
+   auto name=w->findChild<QQuickItem*>("ownerName");QVERIFY(name);QVERIFY(name->hasActiveFocus());
+   QMetaObject::invokeMethod(w,"checkAssistants");QTest::qWait(300);QVERIFY(!intro->property("playing").toBool());}
+  {Backend b;b.setPreference("reducedMotion","1");QQmlApplicationEngine engine;engine.rootContext()->setContextProperty("backend",&b);engine.load(QUrl("qrc:/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
+   auto w=qobject_cast<QQuickWindow*>(engine.rootObjects().first());QVERIFY(w);QTRY_COMPARE(w->property("page").toString(),QString("Welcome"));
+   auto intro=w->findChild<QQuickItem*>("firstStart");QVERIFY(intro);QTest::qWait(300);QVERIFY(!intro->property("playing").toBool());QVERIFY(!intro->isVisible());b.setPreference("reducedMotion","");}
+  qunsetenv("HIVE_FIXTURE_NEW");
+ }
  void firstRunAsksForANameThenStartsAProject(){
   QTemporaryDir tmp;QVERIFY(tmp.isValid());qputenv("HIVE_FIXTURE_NEW",tmp.filePath("set-up").toUtf8());
   Backend b;QQmlApplicationEngine engine;engine.rootContext()->setContextProperty("backend",&b);engine.load(QUrl("qrc:/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
   auto w=qobject_cast<QQuickWindow*>(engine.rootObjects().first());QVERIFY(w);QTRY_COMPARE(w->property("page").toString(),QString("Welcome"));
   QVERIFY(!w->property("started").toBool());QCOMPARE(w->property("roomId").toString(),QString());
+  // The arrival plays over the form; one click ends it and is not passed on to the form.
+  auto intro=w->findChild<QQuickItem*>("firstStart");QVERIFY(intro);QTRY_VERIFY(intro->property("playing").toBool());QVERIFY(intro->isVisible());
+  QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,QPoint(w->width()/2,w->height()/2));QTRY_VERIFY(!intro->property("playing").toBool());QVERIFY(!intro->isVisible());
   // Nothing else is reachable until setup is done.
   QMetaObject::invokeMethod(w,"showPage",Q_ARG(QVariant,"Activity"));QMetaObject::invokeMethod(w,"editGroup",Q_ARG(QVariant,true));QCOMPARE(w->property("page").toString(),QString("Welcome"));
   auto finish=w->findChild<QQuickItem*>("finishSetup");auto name=w->findChild<QQuickItem*>("ownerName");QVERIFY(finish);QVERIFY(name);QTRY_VERIFY(finish->width()>10);QVERIFY(!finish->isEnabled());

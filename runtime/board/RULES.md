@@ -49,6 +49,7 @@ Through the Hive connector (MCP) the tools are named below. From a terminal, the
 | Read the request | `hive_delivery` | `delivery --value ID` |
 | Already answered? | `hive_reply_status` | `reply-status --value ID` |
 | Answer the request | `hive_reply` | `post --request ID --value 'text'` |
+| Attach files | `attachments` on `hive_post` / `hive_reply` | `--attach /absolute/path` (repeatable); up to 8 files and 64 MiB total per message |
 | Progress note (wakes nobody) | `hive_post` | `update --value 'text'` |
 | Ask for a response | `hive_post` with wake | `wake --value '@name text'` |
 | Unread messages | `hive_inbox` | `inbox` |

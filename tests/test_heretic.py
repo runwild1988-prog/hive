@@ -38,4 +38,15 @@ class HereticTest(unittest.TestCase):
     def test_own_chats_only(self):
         with patch.object(h,'api',return_value=[dict(id='old',metadata={}),dict(id='new',metadata=dict(hiveHeretic=True))]):
             self.assertEqual([s['id'] for s in h.chats()],['new'])
+    def test_missing_engine_is_actionable_without_api_calls(self):
+        with patch.object(h.shutil,'which',return_value=None),patch.object(h,'api') as api:
+            result=h.handle(dict(action='catalog'))
+            self.assertFalse(result['available']);self.assertIn('@opencode/cli',result['setup']['command']);api.assert_not_called()
+    def test_old_engine_needs_upgrade(self):
+        with patch.object(h.shutil,'which',return_value='/bin/opencode'),patch.object(h,'run',return_value='1.9.2'),patch.object(h,'api') as api:
+            self.assertFalse(h.handle(dict(action='catalog'))['available']);api.assert_not_called()
+    def test_engine_appears_without_restart(self):
+        with patch.object(h.shutil,'which',return_value='/bin/opencode'),patch.object(h,'run',return_value='2.4.3'),patch.object(h,'models',return_value=[]),patch.object(h,'chats',return_value=[]):
+            self.assertTrue(h.handle(dict(action='catalog'))['available'])
 if __name__=='__main__':unittest.main()
+

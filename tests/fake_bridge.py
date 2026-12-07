@@ -5,7 +5,8 @@ if os.environ.get('HIVE_FIXTURE_LOG'):
 def group(id,name):return dict(id=id,name=name,issues=[],claims=[],responders=['Demo chat'])
 new=os.environ.get('HIVE_FIXTURE_NEW')  # a marker file: absent means this computer has not been set up
 ais=[dict(id='claude',name='Claude Code',found=True),dict(id='grok',name='Grok Build',found=bool(os.environ.get('HIVE_FIXTURE_GROK')),page='https://example.invalid/get',command='install-grok')]
-if r['op']=='delay':time.sleep(30);value={}
+if r['op']=='heretic':value=dict(available=True,models=[],chats=[])
+elif r['op']=='delay':time.sleep(30);value={}
 elif r['op']=='guide' and r.get('home'):value=[dict(level='problem',title='Messages are not being delivered',detail='The background service is not running.',go='Activity',label='Open Activity')]
 elif r['op']=='guide':value=[dict(level='tip',title='1 older request never got an answer',detail='It is in another project.',go='Activity',label='Open Activity')]
 elif r['op']=='setup-status':value=dict(ready=not new or os.path.exists(new),owner='' if new else 'Demo owner',ais=ais)

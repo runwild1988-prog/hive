@@ -100,7 +100,25 @@ void Backend::chooseFiles(){
 }
 void Backend::fileResponse(uint response,const QVariantMap &results){if(response!=0)return;QStringList paths;for(const auto &uri:qdbus_cast<QStringList>(results.value("uris"))){auto url=QUrl(uri);if(url.isLocalFile())paths.append(url.toLocalFile());}emit filesSelected(paths);}
 
+bool Backend::providerAvailable(const QString &provider) const{
+    if(provider=="claude")return !QStandardPaths::findExecutable("claude").isEmpty();
+    const QString desktop=provider=="ccw"?"OpenRouter-Harness":provider=="codex"?"chatgpt":provider=="grok"?"grok-bot":"";
+    if(desktop.isEmpty() || QStandardPaths::findExecutable("gtk-launch").isEmpty())return false;
+    const auto path=QStandardPaths::locate(QStandardPaths::GenericDataLocation,"applications/"+desktop+".desktop");
+    if(path.isEmpty())return false;
+    QSettings entry(path,QSettings::IniFormat);entry.beginGroup("Desktop Entry");
+    if(entry.value("Hidden",false).toBool())return false;
+    auto command=entry.value("TryExec").toString();
+    if(command.isEmpty()){
+        auto parts=QProcess::splitCommand(entry.value("Exec").toString());
+        if(parts.isEmpty())return false;
+        command=parts.first();
+    }
+    return command.startsWith('/')?QFileInfo(command).isExecutable():!QStandardPaths::findExecutable(command).isEmpty();
+}
+
 bool Backend::openProvider(const QString &provider){
+    if(!providerAvailable(provider))return false;
     if(provider=="ccw"){
         if(QStandardPaths::locate(QStandardPaths::GenericDataLocation,"applications/OpenRouter-Harness.desktop").isEmpty())return false;
         return QProcess::startDetached("gtk-launch",{"OpenRouter-Harness"});

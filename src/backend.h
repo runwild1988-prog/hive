@@ -11,6 +11,7 @@ public:
     ~Backend();
     Q_INVOKABLE bool request(const QString &tag,const QVariantMap &data);
     Q_INVOKABLE void cancel(const QString &tag);
+    Q_INVOKABLE bool providerAvailable(const QString &provider) const;
     Q_INVOKABLE bool openProvider(const QString &provider);
     Q_INVOKABLE void chooseFiles();
     Q_INVOKABLE void copy(const QString &text);

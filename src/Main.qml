@@ -9,6 +9,8 @@ ApplicationWindow {
     width:1180;height:820;minimumWidth:900;minimumHeight:600;visible:true
     title:qsTr("Hive — your AI workspace")
     // A restrained cyber-terminal palette drawn from the original bee artwork.
+    property int providerRevision:0
+    onActiveChanged:if(active)providerRevision++
     property bool jokerMode: backend.preference("jokerMode")==="1"
     property bool reducedMotion: backend.preference("reducedMotion")==="1"
     onJokerModeChanged: {
@@ -40,12 +42,17 @@ ApplicationWindow {
         return r ? (r.claims || []).filter(c=>!c.stale) : []
     }
     component WorkBee: Item {
+        id:workerBee
         property int count:0
-        implicitWidth:26;implicitHeight:26;visible:count>0
-        Text {id:bee;anchors.horizontalCenter:parent.horizontalCenter;y:3;text:"🐝";font.pixelSize:18
-            SequentialAnimation on y {running:app.active && !app.reducedMotion && bee.visible && parent.visible;loops:Animation.Infinite
-                NumberAnimation {to:0;duration:850;easing.type:Easing.InOutSine}
-                NumberAnimation {to:5;duration:850;easing.type:Easing.InOutSine}
+        readonly property bool animate:app.active && !app.reducedMotion && visible
+        implicitWidth:32;implicitHeight:32;visible:count>0
+        // Reuse the actual logo, so the activity mark stays recognizable at small sizes.
+        Item {id:bee;anchors.horizontalCenter:parent.horizontalCenter;width:28;height:28;y:2
+            Image {anchors.fill:parent;source:"qrc:/assets/hive-worker-bee.png";fillMode:Image.PreserveAspectFit;mipmap:true}
+            SequentialAnimation on y {running:workerBee.animate;loops:Animation.Infinite
+                NumberAnimation {to:0;duration:1100;easing.type:Easing.InOutSine}
+                NumberAnimation {to:3;duration:1100;easing.type:Easing.InOutSine}
+                onRunningChanged:if(!running)bee.y=2
             }
         }
         HoverHandler {id:beeHover}
@@ -570,9 +577,9 @@ ApplicationWindow {
         }
         RowLayout {
             Small {text:qsTr("Missing one? Open it, then refresh:")}
-            Action {text:qsTr("Claude");onClicked:backend.openProvider("claude")}
-            Action {text:qsTr("GPT / Codex");onClicked:backend.openProvider("codex")}
-            Action {text:qsTr("Grok Bot");onClicked:backend.openProvider("grok")}
+            Action {visible:app.providerRevision>=0 && backend.providerAvailable("claude");text:qsTr("Claude");onClicked:backend.openProvider("claude")}
+            Action {visible:app.providerRevision>=0 && backend.providerAvailable("codex");text:qsTr("GPT / Codex");onClicked:backend.openProvider("codex")}
+            Action {visible:app.providerRevision>=0 && backend.providerAvailable("grok");text:qsTr("Grok Bot");onClicked:backend.openProvider("grok")}
             Action {text:qsTr("Refresh list");onClicked:{app.refreshingCatalog=true;app.api("settings",{op:"room",action:"settings",room:app.roomId})}}
         }
         Label {text:qsTr("Add built-in helpers");font.bold:true}
@@ -1130,6 +1137,20 @@ ApplicationWindow {
             // ── First run ───────────────────────────────────────────────────
             ColumnLayout {
                 objectName:"welcomePage";visible:app.page==="Welcome";Layout.fillWidth:true;Layout.fillHeight:true;spacing:8
+                Item {
+                    id:welcomeMark;Layout.fillWidth:true;Layout.preferredHeight:88
+                    property real reveal:app.reducedMotion?1:0
+                    property bool played:false
+                    function introduce(){if(visible && !played){played=true;if(app.reducedMotion)reveal=1;else arrival.start()}}
+                    onVisibleChanged:introduce()
+                    Component.onCompleted:introduce()
+                    NumberAnimation {id:arrival;target:welcomeMark;property:"reveal";from:0;to:1;duration:1500;easing.type:Easing.OutCubic}
+                    Connections {target:app;function onReducedMotionChanged(){if(app.reducedMotion){arrival.stop();welcomeMark.reveal=1}}}
+                    Rectangle {y:parent.height/2+14;x:90;width:Math.max(0,(parent.width-104)*welcomeMark.reveal);height:1;color:app.theme.cyan;opacity:0.3}
+                    Rectangle {y:parent.height/2+14;x:90;width:Math.min(90,parent.width/4);height:2;color:"#bd78ff";opacity:0.14+0.14*(1-welcomeMark.reveal)}
+                    BeeLogo {width:76;height:76;anchors.verticalCenter:parent.verticalCenter;x:8;opacity:0.3+0.7*welcomeMark.reveal;scale:0.85+0.15*welcomeMark.reveal}
+                    Label {x:102;anchors.verticalCenter:parent.verticalCenter;text:qsTr("YOUR COLLECTIVE, CONNECTED");font.pixelSize:12;font.letterSpacing:1;color:app.theme.cyan;opacity:welcomeMark.reveal}
+                }
                 Small {Layout.fillWidth:true;font.pixelSize:14;text:qsTr("Hive lets the AI assistants you already use work together on one project. They share notes, hand work to each other, and you see who is doing what.")}
                 Heading {text:qsTr("1 · What should Hive call you?")}
                 TextField {
@@ -1275,6 +1296,14 @@ ApplicationWindow {
 
     // ── Built-in Guide (F1) ─────────────────────────────────────────────────
     Guide {id:guide;objectName:"guide";app:app}
+    // First start only: a short arrival over the setup form (FirstStart.qml). Not in --smoke runs, so their pictures show the form.
+    FirstStart {id:firstStart;objectName:"firstStart";anchors.fill:parent;z:900;base:app.theme.base;accent:app.theme.cyan;ink:app.theme.text;muted:app.theme.muted
+        property bool shown:false
+        readonly property bool wanted:app.page==="Welcome" && !app.reducedMotion && Qt.application.arguments.indexOf("--smoke")<0
+        onWantedChanged:if(wanted && !shown){shown=true;play()}
+        // Hand over to the form: its own small bee settles in as this one leaves.
+        onFinished:{ownerField.forceActiveFocus();if(!app.reducedMotion)arrival.restart()}
+    }
 
     // ── Jump to anything (Ctrl+K) ───────────────────────────────────────────
     Popup {

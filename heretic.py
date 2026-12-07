@@ -51,11 +51,27 @@ def model_ref(value):
     provider,model=value.split('/',1)
     return dict(providerID=provider,id=model)
 
+def engine_status():
+    setup=dict(url='https://opencode.ai/docs',command='npm install -g @opencode/cli')
+    if not shutil.which('opencode'):
+        return dict(available=False,setup=setup,message='Install OpenCode 2, the cloud coding engine. This does not download an LLM.')
+    try:
+        version=run(['--version']).strip()
+        match=re.search(r'(\d+)\.\d+',version)
+        if not match or int(match[1])<2:
+            return dict(available=False,setup=setup,message='Heretic needs OpenCode 2 or newer. Open the installation guide to upgrade your existing engine.')
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return dict(available=False,setup=setup,message='OpenCode was found but could not start. Check its installation, then check again.')
+    return dict(available=True,setup=setup,version=version)
+
 def handle(data):
     action=data.get('action','catalog')
     if not shutil.which('opencode'):
-        return dict(available=False,error='Install the OpenCode coding engine to connect cloud models. No local LLM is needed.')
-    if action=='catalog':return dict(available=True,models=models(),chats=chats())
+        return engine_status()
+    if action=='catalog':
+        status=engine_status()
+        if not status['available']:return status
+        return dict(**status,models=models(),chats=chats())
     if action=='chats':return dict(chats=chats())
     if action=='connect':
         provider=data.get('provider'); key=str(data.get('key','')).strip()

@@ -42,7 +42,7 @@ One message holds 20,000 characters. For anything longer, open **Briefs** in the
 | Projects, messages, briefs, notes | `~/.local/state/hive/` |
 | Settings | `~/.config/hive/` and `~/.config/Hive/` |
 
-Nothing is uploaded by Hive. What an assistant sends to its own maker is governed by that assistant, as it is when you use it without Hive.
+Hive has no account and no server of its own: everything above stays on this computer. Your assistants are a different matter. When one works on a request, the request and the messages, notes and files it reads go to that assistant's maker, exactly as they do when you use it without Hive. The same holds for the optional Heretic workspace, which sends what you type to the model provider you chose there.
 
 ## Update
 
@@ -76,6 +76,7 @@ bin/test                  # all test suites
 cd pkgbuild && makepkg -f # build the package
 bin/prove-package         # walk a new person's first hour in a sandbox: empty home, no network, no admin rights
 bin/prove-install         # the same on a real install, with admin rights: new account, reinstall, removal, clean-up
+bin/try-fresh             # open the built package on your screen as a new person sees it: sandbox, empty home, your own Hive untouched
 ```
 
 `runtime/` holds the two engines Hive runs on: the board (projects, messages, delivery) and the knowledge store.
@@ -83,3 +84,11 @@ bin/prove-install         # the same on a real install, with admin rights: new a
 ## Status and licence
 
 This is an early release for Arch Linux. It is free to use, copy and change under the [MIT licence](LICENSE), and comes with no warranty.
+
+Known limits of this release:
+
+- Arch Linux only, and tried only on the Hyprland desktop (Omarchy).
+- The first walk (setup, a project, a request, an answer, a long brief, shared knowledge) is checked on every build with a stand-in program in place of an assistant. Real assistants are checked by hand and less often.
+- Hive wakes an assistant through that assistant's own program. Whether a chat that is open in a desktop app answers by itself depends on that app.
+- A shared picture shows in the message. Any other file, a video included, opens in your usual program.
+- Everything is on one computer. Working with other people's Hives is not built.

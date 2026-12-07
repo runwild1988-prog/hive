@@ -104,6 +104,31 @@ class Connector(unittest.TestCase):
         found=self.use('hive_search_knowledge',query='where do tomatoes go')[1]['results']
         self.assertTrue(found and '[Tomatoes]' in found[0]['excerpt'],found)
         self.assertEqual(self.use('hive_search_knowledge',query='zebra')[1]['results'],[])
+    def test_attachments_are_copied_and_returned_with_replies(self):
+        doc=self.fixture.path/'plan.txt';doc.write_text('Shared plan')
+        video=self.fixture.path/'clip.mp4';video.write_bytes(b'\x00binary-video-fixture')
+        failed,reply=self.use('hive_reply',ticket='wake-test',text='Files ready',attachments=[str(doc),str(video)])
+        self.assertFalse(failed,reply)
+        with closing(sqlite3.connect(self.fixture.path/'room.db')) as db:
+            files=db.execute('SELECT path,name FROM attachments WHERE mid=? ORDER BY slot',(reply['id'],)).fetchall()
+        self.assertEqual([x[1] for x in files],['plan.txt','clip.mp4'])
+        self.assertEqual(Path(files[0][0]).read_text(),'Shared plan')
+        self.assertEqual(Path(files[1][0]).read_bytes(),video.read_bytes())
+        self.assertNotEqual(files[0][0],str(doc))
+        # A different authenticated recipient gets the attachment paths in its inbox.
+        import mcp_server
+        profile=self.fixture.path/'bob.json'
+        profile.write_text(json.dumps(dict(room='test',person='b',token='bob')))
+        from unittest.mock import patch
+        with patch.dict(os.environ,COMMON_ROOM_STATE=str(self.fixture.path)):
+            inbox=mcp_server.Hive(profile).call('hive_inbox',{})
+        received=next(m for m in inbox if m['id']==reply['id'])
+        self.assertEqual([Path(a['path']).read_bytes() for a in received['attachments']],[doc.read_bytes(),video.read_bytes()])
+        self.assertFalse(self.use('hive_post',text='Progress document',attachments=[str(doc)])[0])
+        for bad in ('not-an-array', ['relative.txt'], [str(doc)]*9, [str(self.fixture.path/'missing.pdf')]):
+            failed,why=self.use('hive_post',text='Invalid',attachments=bad)
+            self.assertTrue(failed,why)
+
     def test_mistakes_come_back_as_readable_answers(self):
         self.send('initialize',dict(protocolVersion='1999-01-01',capabilities={},clientInfo=dict(name='test',version='1')))
         failed,why=self.use('hive_delivery',ticket='wake-someone-elses')
