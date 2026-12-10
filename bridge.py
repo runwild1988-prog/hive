@@ -128,6 +128,49 @@ def setup(data):
     if note:status['warning']=note
     return status
 
+# Each assistant's own sign-in, as its maker's program offers it. Hive never sees the account or a password.
+SIGN_IN={'claude':('Claude',['claude','auth','login'])}
+TERMINALS=(('xdg-terminal-exec',[]),('ghostty',['-e']),('alacritty',['-e']),('kitty',[]),('foot',[]),('konsole',['-e']),('gnome-terminal',['--']),('xterm',['-e']))
+
+def uses_claude():
+    """Does any project here reach Claude: a connected Claude chat, or Claude answering in a group?"""
+    path,_=stores()['board']
+    try:
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
+            return bool(db.execute("""SELECT 1 FROM connections c JOIN routes r ON r.id=c.route WHERE r.provider='claude'
+                UNION ALL SELECT 1 FROM engines WHERE provider='claude' LIMIT 1""").fetchone())
+    except sqlite3.Error:return False
+
+def claude_status():
+    """What Claude's own program reports about its sign-in; empty when it is absent or does not answer."""
+    if not shutil.which('claude'):return {}
+    try:
+        status=json.loads(subprocess.run(['claude','auth','status'],capture_output=True,text=True,timeout=10).stdout)
+        return status if isinstance(status,dict) else {}
+    except (OSError,subprocess.SubprocessError,ValueError,TypeError):return {}
+
+def sign_in(data):
+    """Open a terminal window on the assistant's own sign-in. The person signs in there, with its maker, not in Hive."""
+    import shlex,time
+    name,command=SIGN_IN.get(data.get('provider'),(None,None))
+    if not command:raise ValueError('Hive cannot open the sign-in for this assistant')
+    program=shutil.which(command[0]);typed=' '.join(command)
+    if not program:raise ValueError(name+' is not installed on this computer')
+    script=shlex.join([program]+command[1:])+'; echo; echo "You can close this window."; read -r _'
+    terminal=next(([shutil.which(t)]+flags for t,flags in TERMINALS if shutil.which(t)),None)
+    if not terminal:raise ValueError('Hive found no terminal program to open. Open one yourself and run: '+typed)
+    window=terminal+['sh','-c',script]
+    quiet=dict(stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    # In a scope of its own the window outlives Hive being closed mid sign-in; without a session manager it is a plain child.
+    if shutil.which('systemd-run'):
+        scoped=subprocess.Popen([shutil.which('systemd-run'),'--user','--scope','--collect','--quiet','--']+window,**quiet)
+        try:failed=scoped.wait(timeout=0.6)!=0
+        except subprocess.TimeoutExpired:failed=False
+        if not failed:return dict(started=True,name=name,command=typed)
+    try:subprocess.Popen(window,**quiet)
+    except OSError:raise ValueError('Hive could not open a terminal. Open one yourself and run: '+typed)
+    return dict(started=True,name=name,command=typed)
+
 def guide(data):
     """What deserves the person's attention right now, in plain words, each with the place to deal with it."""
     import time
@@ -147,20 +190,36 @@ def guide(data):
     if delivery!='active':
         add('problem','Messages are not being delivered','The background service that wakes assistants is not running ('+delivery+'). Requests you send will wait until it is started.','Activity','Open Activity')
     rooms=call('summary')['rooms']
+    # A Claude chat is woken through Claude's own program; signed out, its requests wait. Say the one thing that fixes it.
+    signed_out=lambda item:item['state']=='queued' and str(item.get('detail') or '').startswith('Claude is signed out')
+    held=sum(1 for r in rooms for i in r['issues'] if signed_out(i))
+    claude=claude_status() if held or uses_claude() else {}
+    them=('They are' if held!=1 else 'It is')+' sent by '+('themselves' if held!=1 else 'itself')
+    waiting=f'{held} request{"s" if held!=1 else ""} to Claude chats '+('are' if held!=1 else 'is')+' waiting. '
+    if held and claude.get('loggedIn') is True:
+        add('tip','Claude is signed in again',waiting+them+' within about a minute.')
+    elif held or claude.get('loggedIn') is False:
+        add('problem' if held else 'tip','Claude is signed out on this computer',(waiting+them+' once you are signed in.' if held else 'Hive cannot wake Claude chats or get Claude\'s answers until you sign in again.')+' Choose Sign in to Claude: a terminal window opens for it.','sign-in-claude','Sign in to Claude')
+    else:
+        import health
+        ends=health.sign_in_ends(claude);left=ends-time.time() if ends else None
+        if left is not None and 0<left<=health.SIGN_IN_WARN_DAYS*86400:
+            when=f'{int(left//86400)} day{"s" if left>=2*86400 else ""}' if left>=86400 else f'{max(1,int(left//3600))} hour{"s" if left>=7200 else ""}'
+            add('tip','Claude sign-in ends in '+when,'After that, Hive cannot wake Claude chats until you sign in again. You can renew it now.','sign-in-claude','Sign in to Claude')
     if not rooms and not data.get('home'):
         add('tip','You have no projects yet','A project is a group of assistants working on one goal.','new','Start a project')
     here=next((r for r in rooms if r['id']==data.get('room')),None)
     words={'waiting':'has not answered yet','unconfirmed':'may not have received it','expired':'never confirmed it','failed':'could not be reached','queued':'is about to be woken','sending':'is being woken'}
     if here:
         late=[t for t in here.get('wakeTargets',[]) if t['state'] in ('unconfirmed','expired','failed')]
-        busy=[t for t in here.get('wakeTargets',[]) if t['state'] in ('waiting','queued','sending')]
+        busy=[t for t in here.get('wakeTargets',[]) if t['state'] in ('waiting','queued','sending') and not signed_out(t)]
         for t in late:
             add('problem',t['target'].split(' · ')[0]+' '+words[t['state']],'The latest request in '+here['name']+' did not get through for certain. That assistant\'s app may be closed or signed out. You can retry or dismiss it.','Activity','Open Activity')
         if busy and not late:
             add('tip','Working: '+', '.join(t['target'].split(' · ')[0] for t in busy),'The latest request in '+here['name']+' was delivered and no answer is in yet. Long work can take several minutes.')
         if here['id'] not in room_projects():
             add('tip',here['name']+' is not connected to shared knowledge','Its messages are not searchable in Knowledge, and its assistants get no background with each request.','settings','Open group settings')
-    elsewhere=sum(1 for r in rooms if r is not here for i in r['issues'])
+    elsewhere=sum(1 for r in rooms if r is not here for i in r['issues'] if not signed_out(i))
     if elsewhere and not data.get('home'):   # the Home page lists these per project itself
         add('tip',f'{elsewhere} older request{"s" if elsewhere!=1 else ""} never got an answer','They are in other projects. Activity lists them; you can retry them or dismiss them all at once.','Activity','Open Activity')
     stale=[c for r in rooms for c in r['claims'] if c.get('stale')]
@@ -306,6 +365,11 @@ def handle(data):
         return heretic.handle(data)
     if op=='setup-status':
         return setup_status()
+    if op=='sign-in':
+        return sign_in(data)
+    if op=='phone':
+        import phone
+        return phone.handle(data)
     if op=='setup':
         return setup(data)
     if op=='connectors':

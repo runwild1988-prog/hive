@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hive</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1018">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hive">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- Pairing: shown until this phone holds a key. -->
+<main id="pair" hidden>
+  <img class="bee" src="icon.png" alt="">
+  <h1>HIVE</h1>
+  <p class="quiet">Pair this phone with Hive on your computer.</p>
+  <ol class="steps">
+    <li>On the computer, open Hive.</li>
+    <li>Choose <b>App settings</b>, then <b>Phone</b>, then <b>Pair a phone</b>.</li>
+    <li>Type the six-digit code shown there.</li>
+  </ol>
+  <form id="pairForm">
+    <label for="code">Pairing code</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="000000" required>
+    <label for="phoneName">Name for this phone</label>
+    <input id="phoneName" maxlength="40" placeholder="My phone">
+    <button class="main" id="pairGo">Pair</button>
+    <p class="problem" id="pairProblem" role="alert" hidden></p>
+  </form>
+</main>
+
+<!-- Home: what needs you, then the projects. -->
+<main id="home" hidden>
+  <header>
+    <img class="mark" src="icon.png" alt="">
+    <div class="grow"><h1>HIVE</h1><p class="quiet" id="owner"></p></div>
+    <button id="menu" aria-label="Phone options">⋯</button>
+  </header>
+  <p class="problem" id="offline" role="status" hidden></p>
+  <section id="needsBlock" hidden><h2>Needs you</h2><div id="needs"></div></section>
+  <section><h2>Projects</h2><div id="rooms"></div><p class="quiet" id="noRooms" hidden>No projects yet. Start one in Hive on the computer.</p></section>
+  <section id="options" hidden>
+    <h2>This phone</h2>
+    <p class="quiet" id="phoneLine"></p>
+    <label for="pause">When you speak a message, finish after a pause of</label>
+    <select id="pause">
+      <option value="1000">1 second</option>
+      <option value="2000" selected>2 seconds</option>
+      <option value="3000">3 seconds</option>
+      <option value="5000">5 seconds</option>
+      <option value="0">Never: I tap the microphone again</option>
+    </select>
+    <button id="signOut">Sign this phone out</button>
+  </section>
+</main>
+
+<!-- One project's chat. -->
+<main id="chat" hidden>
+  <header>
+    <button id="back" aria-label="Back to projects">‹</button>
+    <div class="grow"><h1 id="roomName"></h1><p class="quiet" id="roomLine"></p></div>
+  </header>
+  <div id="issues"></div>
+  <div id="thread" aria-live="polite">
+    <button id="older" hidden>Show earlier messages</button>
+    <div id="list"></div>
+    <p class="quiet" id="empty" hidden>No messages yet.</p>
+  </div>
+  <form id="composer">
+    <p class="problem" id="sendProblem" role="alert" hidden></p>
+    <!-- Pictures chosen or pasted for the next message, each with its own state. -->
+    <div id="tray" hidden></div>
+    <p class="quiet" id="trayLine" role="status" hidden></p>
+    <p class="quiet" id="voiceLine" role="status" hidden><span id="voiceText"></span> <button type="button" id="voiceCancel">Cancel</button></p>
+    <div class="row">
+      <button type="button" id="attach" aria-label="Attach pictures">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 12H5l4-5 3 3.5 2-2.5 5 4zM8.5 10.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+      </button>
+      <input type="file" id="pick" accept="image/*" multiple hidden>
+      <div class="box grow">
+        <textarea id="text" rows="1" placeholder="Message" aria-label="Message your assistants"></textarea>
+        <button type="button" id="mic" aria-label="Speak your message" hidden>
+          <svg class="idle" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2z"/></svg>
+          <svg class="stop" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
+        </button>
+      </div>
+      <button class="main" id="send">Send</button>
+    </div>
+  </form>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

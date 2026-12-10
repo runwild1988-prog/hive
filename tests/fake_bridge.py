@@ -7,6 +7,15 @@ new=os.environ.get('HIVE_FIXTURE_NEW')  # a marker file: absent means this compu
 ais=[dict(id='claude',name='Claude Code',found=True),dict(id='grok',name='Grok Build',found=bool(os.environ.get('HIVE_FIXTURE_GROK')),page='https://example.invalid/get',command='install-grok')]
 if r['op']=='heretic':value=dict(available=True,models=[],chats=[])
 elif r['op']=='delay':time.sleep(30);value={}
+elif r['op']=='phone':
+ on=os.environ.get('HIVE_FIXTURE_PHONE','/nonexistent')
+ if r['action']=='enable':open(on,'w').close()
+ if r['action']=='disable' and os.path.exists(on):os.remove(on)
+ value=dict(available=True,on=os.path.exists(on),listen=r.get('listen','local'),address=r.get('address',''),link=r.get('address',''),port=47930,pairing=r['action']=='pair',devices=[dict(id='ab12',name='Demo phone',created=1796800000,seen=1796800000)] if r['action']=='status' and os.path.exists(on) else [])
+ if r['action']=='pair':value.update(code='123456',minutes=10,qr='')
+ if r['action']=='pair' and not os.path.exists(on):value=dict(error='Turn phone access on first.')
+elif r['op']=='sign-in':value=dict(started=True,name='Claude',command='claude auth login')
+elif r['op']=='guide' and os.path.exists(os.environ.get('HIVE_FIXTURE_SIGNED_OUT','/nonexistent')):value=[dict(level='problem',title='Claude is signed out on this computer',detail='1 request to Claude chats is waiting.',go='sign-in-claude',label='Sign in to Claude')]
 elif r['op']=='guide' and r.get('home'):value=[dict(level='problem',title='Messages are not being delivered',detail='The background service is not running.',go='Activity',label='Open Activity')]
 elif r['op']=='guide':value=[dict(level='tip',title='1 older request never got an answer',detail='It is in another project.',go='Activity',label='Open Activity')]
 elif r['op']=='setup-status':value=dict(ready=not new or os.path.exists(new),owner='' if new else 'Demo owner',ais=ais)

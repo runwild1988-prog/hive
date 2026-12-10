@@ -1,5 +1,5 @@
 pkgname=hive
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Lets the AI assistants you already use work together on one project, on your own computer'
 arch=('x86_64')
@@ -7,6 +7,7 @@ url='https://github.com/runwild1988-prog/hive'
 license=('MIT')
 depends=('qt6-declarative' 'qt6-base' 'qt6-wayland' 'python')
 makedepends=('gcc' 'make')
+optdepends=('qrencode: show a QR code when pairing a phone' 'ffmpeg: voice recording and playback' 'superwhisper: optional voice transcription')
 options=('!debug')
 install=hive.install
 build() {
@@ -16,10 +17,19 @@ build() {
 package() {
     install -Dm755 "$startdir/../build/hive" "$pkgdir/usr/bin/hive"
     install -Dm644 "$startdir/../enrollment.py" "$pkgdir/usr/share/hive/enrollment.py"
+    install -Dm644 "$startdir/../voice.py" "$pkgdir/usr/share/hive/voice.py"
     install -Dm644 "$startdir/../bridge.py" "$pkgdir/usr/share/hive/bridge.py"
     install -Dm755 "$startdir/../mcp_server.py" "$pkgdir/usr/share/hive/mcp_server.py"
     install -Dm644 "$startdir/../service.py" "$pkgdir/usr/share/hive/service.py"
     install -Dm644 "$startdir/../heretic.py" "$pkgdir/usr/share/hive/heretic.py"
+    # Hive on a phone: its server and page. The service is installed but stays off until its owner turns it on.
+    install -Dm755 "$startdir/../phone.py" "$pkgdir/usr/share/hive/phone.py"
+    install -Dm644 "$startdir/../phone_voice.py" "$pkgdir/usr/share/hive/phone_voice.py"
+    for part in index.html app.js app.css manifest.webmanifest; do
+        install -Dm644 "$startdir/../phone/$part" "$pkgdir/usr/share/hive/phone/$part"
+    done
+    install -Dm644 "$startdir/../src/assets/hive-bee.png" "$pkgdir/usr/share/hive/phone/icon.png"
+    install -Dm644 "$startdir/../packaging/hive-phone.service" "$pkgdir/usr/lib/systemd/user/hive-phone.service"
     # Both engines, so the app works without any other folder on the computer.
     "$startdir/../bin/bundle-runtime" "$pkgdir/usr/share/hive/runtime"
     for unit in hive-delivery.service hive-knowledge.service hive-knowledge.timer; do

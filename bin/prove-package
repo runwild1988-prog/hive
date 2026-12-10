@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Assistants' own programs and app shortcuts. A computer used for development often has them installed for
 # everyone, under /usr, which the sandbox shares.
-ASSISTANTS = ("/usr/bin/claude", "/usr/bin/codex", "/usr/bin/grok", "/usr/bin/opencode", "/usr/share/applications/chatgpt.desktop",
+ASSISTANTS = ("/usr/bin/claude", "/usr/bin/codex", "/usr/bin/grok", "/usr/bin/opencode", "/usr/lib/chatgpt/resources/codex", "/usr/share/applications/chatgpt.desktop",
               "/usr/share/applications/grok-bot.desktop", "/usr/share/applications/OpenRouter-Harness.desktop")
 
 

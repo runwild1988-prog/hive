@@ -27,7 +27,51 @@ private slots:
   QCOMPARE(result.toList().size(),0);
   b.setPreference("jokerMode","");b.setPreference("reducedMotion","");
  }
- void initTestCase(){qputenv("HIVE_BRIDGE",QDir::current().absoluteFilePath("../../tests/fake_bridge.py").toUtf8());QCoreApplication::setOrganizationName("HiveTests");QCoreApplication::setApplicationName("HiveTests");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,config.path());QQuickStyle::setStyle("Material");}
+ void initTestCase(){qputenv("HIVE_VOICE","on");qputenv("HIVE_BRIDGE",QDir::current().absoluteFilePath("../../tests/fake_bridge.py").toUtf8());QCoreApplication::setOrganizationName("HiveTests");QCoreApplication::setApplicationName("HiveTests");QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,config.path());QQuickStyle::setStyle("Material");}
+ void voiceOwnsItsJobAndDoesNotSend(){
+  auto old=qgetenv("HIVE_BRIDGE");auto restore=qScopeGuard([&]{qputenv("HIVE_BRIDGE",old);});
+  QTemporaryDir tmp;QFile helper(tmp.filePath("voice.py"));QVERIFY(helper.open(QIODevice::WriteOnly));
+  helper.write("import json,sys,time\nprint(json.dumps({'state':'recording'}),flush=True)\nsys.stdin.readline()\nprint(json.dumps({'text':'Dictated test','state':'idle'}),flush=True)\n");helper.close();
+  qputenv("HIVE_BRIDGE",tmp.filePath("bridge.py").toUtf8());
+  Backend b;QSignalSpy text(&b,&Backend::voiceText);QSignalSpy errors(&b,&Backend::voiceError);
+  b.startVoice();QTRY_COMPARE(b.voiceState(),QString("recording"));b.finishVoice();QTRY_COMPARE(text.count(),1);QCOMPARE(text.first()[0].toString(),QString("Dictated test"));QTRY_COMPARE(b.voiceState(),QString("idle"));
+  b.startVoice();QTRY_COMPARE(b.voiceState(),QString("recording"));b.stopVoice();QTest::qWait(100);QCOMPARE(text.count(),1);QCOMPARE(b.voiceState(),QString("idle"));QCOMPARE(errors.count(),0);
+ }
+ void voiceControlsAreVisibleAndDefaultToManual(){
+  Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.rootContext()->setContextProperty("initialRoom","test");e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_VERIFY(w->property("started").toBool());
+  QVERIFY(w->findChild<QObject*>("voiceButton"));QVERIFY(w->findChild<QObject*>("voiceStop"));QVERIFY(!w->property("readReplies").toBool());
+  w->setProperty("readReplies",true);w->setProperty("page","Home");QVERIFY(!w->property("readReplies").toBool());
+  QMetaObject::invokeMethod(w,"showPage",Q_ARG(QVariant,"Chat"));QTest::qWait(100);w->grabWindow().save("/tmp/hive-voice-test.png");
+ }
+ void voiceControlsHideWithoutTheTools(){
+  qputenv("HIVE_VOICE","off");auto restore=qScopeGuard([]{qputenv("HIVE_VOICE","on");});
+  Backend b;QVERIFY(!b.dictationAvailable());QVERIFY(!b.readAloudAvailable());
+  QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.rootContext()->setContextProperty("initialRoom","test");e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_COMPARE(w->property("roomId").toString(),QString("test"));QTRY_VERIFY(w->property("started").toBool());
+  QMetaObject::invokeMethod(w,"showPage",Q_ARG(QVariant,"Chat"));QTest::qWait(100);
+  for(auto name:{"voiceButton","voicePause","readReplies","voiceStop"}){auto item=w->findChild<QQuickItem*>(name);QVERIFY(item);QVERIFY2(!item->isVisible(),name);}
+  QSignalSpy errors(&b,&Backend::voiceError);QMetaObject::invokeMethod(w,"toggleDictation");QTest::qWait(100);QCOMPARE(b.voiceState(),QString("idle"));QCOMPARE(errors.count(),0);
+  QVERIFY(w->findChild<QQuickItem*>("composer")->isVisible());QVERIFY(w->findChild<QQuickItem*>("sendButton")->isVisible());
+ }
+ void windowHasNativeDragHandle(){
+  Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_VERIFY(w->property("started").toBool());
+  auto bar=w->findChild<QQuickItem*>("windowDragBar");auto grip=w->findChild<QQuickItem*>("windowDragHandle");QVERIFY(bar);QVERIFY(grip);QVERIFY(bar->isVisible());QVERIFY(grip->width()>500);QVERIFY(grip->height()>=30);
+  QTest::qWait(100);w->grabWindow().save("/tmp/hive-drag-test.png");
+ }
+ void composerKeyboardPostsAndPausePersists(){
+  auto old=qgetenv("HIVE_FIXTURE_LOG");QTemporaryDir tmp;qputenv("HIVE_FIXTURE_LOG",tmp.filePath("requests").toUtf8());auto restore=qScopeGuard([&]{qputenv("HIVE_FIXTURE_LOG",old);});
+  Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.rootContext()->setContextProperty("initialRoom","test");e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_COMPARE(w->property("roomId").toString(),QString("test"));QTRY_VERIFY(w->property("started").toBool());
+  auto input=w->findChild<QQuickItem*>("composer");QVERIFY(input);w->requestActivate();QTest::qWait(100);input->forceActiveFocus();input->setProperty("text","wake from keyboard");
+  QTest::keyClick(w,Qt::Key_Return,Qt::ControlModifier);QTRY_VERIFY(!w->property("busy").toBool());QTest::qWait(350);
+  input->setProperty("text","quiet from keyboard");QTest::keyClick(w,Qt::Key_Return,Qt::ControlModifier|Qt::ShiftModifier);QTest::qWait(350);
+  QFile log(tmp.filePath("requests"));QVERIFY(log.open(QIODevice::ReadOnly));auto requests=log.readAll();QVERIFY(requests.contains("wake from keyboard"));QVERIFY(requests.contains("quiet from keyboard"));QVERIFY(requests.contains("update"));
+  w->setProperty("voicePause",5);QCOMPARE(b.preference("voicePause"),QString("5"));w->setProperty("voicePause",2);
+  auto mic=w->findChild<QQuickItem*>("voiceButton");QVERIFY(mic);QVERIFY(mic->isVisible());QVERIFY(mic->width()>=40);QVERIFY(mic->mapToScene(QPointF()).y() < input->parentItem()->parentItem()->mapToScene(QPointF()).y()+220);
+  w->grabWindow().save("/tmp/hive-voice-pause.png");
+ }
  void asyncCancel(){Backend b;QSignalSpy result(&b,&Backend::result);QVERIFY(b.request("delay",{{"op","delay"}}));QVERIFY(!b.request("delay",{{"op","delay"}}));QTest::qWait(100);b.cancel("delay");QTRY_COMPARE(result.count(),1);QVERIFY(result.first()[1].toString().contains("Local run stopped"));}
  void saveAndRestoreDraft(){Backend b;b.saveDraft("test","keep this",{"/tmp/example.png"},"stable-request",true);QVERIFY(b.draft("test")["quiet"].toBool());QCOMPARE(b.draft("test")["request"].toString(),QString("stable-request"));QCOMPARE(b.draft("test")["text"].toString(),QString("keep this"));QCOMPARE(b.draft("test")["files"].toList().size(),1);}
  void filePickerKeepsOnlyLocalFiles(){Backend b;QSignalSpy selected(&b,&Backend::filesSelected);QVariantMap data{{"uris",QStringList{"file:///tmp/a%20b.png","https://example.com/no"}}};QVERIFY(QMetaObject::invokeMethod(&b,"fileResponse",Qt::DirectConnection,Q_ARG(uint,0),Q_ARG(QVariantMap,data)));QCOMPARE(selected.count(),1);QCOMPARE(selected.first()[0].toStringList(),QStringList{"/tmp/a b.png"});}
@@ -154,6 +198,52 @@ private slots:
   QVERIFY(!open.isEmpty());QVERIFY(!settings.isEmpty());
   QMetaObject::invokeMethod(box,"pick",Q_ARG(QVariant,open));QTRY_VERIFY(guide->property("visible").toBool());QMetaObject::invokeMethod(guide,"close");
   QMetaObject::invokeMethod(box,"pick",Q_ARG(QVariant,settings));QTRY_COMPARE(w->property("page").toString(),QString("Settings"));
+ }
+ void signInButtonOpensTheAssistantsSignIn(){
+  // Signed out: Home says so first, with a button that asks for the assistant's own sign-in. Once signed in, the notice goes.
+  QTemporaryDir dir;QVERIFY(dir.isValid());QString out=dir.filePath("signed-out"),log=dir.filePath("log");
+  {QFile f(out);QVERIFY(f.open(QIODevice::WriteOnly));}
+  qputenv("HIVE_FIXTURE_SIGNED_OUT",out.toUtf8());qputenv("HIVE_FIXTURE_LOG",log.toUtf8());
+  auto tidy=qScopeGuard([]{qunsetenv("HIVE_FIXTURE_SIGNED_OUT");qunsetenv("HIVE_FIXTURE_LOG");});
+  Backend b;QQmlApplicationEngine engine;engine.rootContext()->setContextProperty("backend",&b);engine.load(QUrl("qrc:/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(engine.rootObjects().first());QVERIFY(w);QTRY_COMPARE(w->property("page").toString(),QString("Home"));
+  QTRY_COMPARE(w->property("homeNeeds").toList().size(),1);
+  auto need=w->property("homeNeeds").toList().first().toMap();
+  QCOMPARE(need["label"].toString(),QString("Sign in to Claude"));QCOMPARE(need["go"].toString(),QString("sign-in-claude"));
+  QMetaObject::invokeMethod(w,"homeGo",Q_ARG(QVariant,need));
+  QTRY_COMPARE(w->property("notice").toString(),QString("A terminal window opened for Claude's sign-in. Waiting requests are sent by themselves once you are signed in."));
+  QCOMPARE(w->property("page").toString(),QString("Home"));   // it stays where the person was
+  QFile asked(log);QVERIFY(asked.open(QIODevice::ReadOnly));QVERIFY(asked.readAll().contains("{\"op\": \"sign-in\", \"provider\": \"claude\"}"));
+  // It keeps looking by itself; signed in, the notice is gone without a click.
+  auto watch=w->findChild<QObject*>("signInWatch");QVERIFY(watch);QVERIFY(watch->property("running").toBool());
+  QVERIFY(QFile::remove(out));watch->setProperty("interval",50);
+  QTRY_VERIFY(!w->property("homeNeeds").toList().first().toMap()["go"].toString().startsWith("sign-in-"));
+  QTRY_VERIFY(!watch->property("running").toBool());
+  // The Guide's own button does the same.
+  auto guide=w->findChild<QObject*>("guide");QVERIFY(guide);w->setProperty("notice","");
+  QMetaObject::invokeMethod(guide,"go",Q_ARG(QVariant,"sign-in-claude"));
+  QTRY_VERIFY(w->property("notice").toString().startsWith("A terminal window opened for Claude's sign-in."));
+ }
+ void phoneIsTurnedOnAndPairedFromTheApp(){
+  // Off at first. Pairing is refused until it is on; then a code is shown, and the paired phone is listed.
+  QTemporaryDir dir;QVERIFY(dir.isValid());QString on=dir.filePath("phone-on");
+  qputenv("HIVE_FIXTURE_PHONE",on.toUtf8());auto tidy=qScopeGuard([]{qunsetenv("HIVE_FIXTURE_PHONE");});
+  Backend b;QQmlApplicationEngine engine;engine.rootContext()->setContextProperty("backend",&b);engine.load(QUrl("qrc:/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(engine.rootObjects().first());QVERIFY(w);QTRY_COMPARE(w->property("page").toString(),QString("Home"));
+  auto phone=w->findChild<QObject*>("phone");QVERIFY(phone);QVERIFY(!phone->property("visible").toBool());
+  QMetaObject::invokeMethod(phone,"open");QTRY_VERIFY(phone->property("visible").toBool());
+  QTRY_VERIFY(!phone->property("busy").toBool());QVERIFY(!phone->property("status").toMap()["on"].toBool());
+  QMetaObject::invokeMethod(phone,"ask",Q_ARG(QVariant,"pair"),Q_ARG(QVariant,QVariant()));
+  QTRY_COMPARE(phone->property("problem").toString(),QString("Turn phone access on first."));QCOMPARE(phone->property("code").toString(),QString());
+  QMetaObject::invokeMethod(phone,"ask",Q_ARG(QVariant,"enable"),Q_ARG(QVariant,QVariant()));
+  QTRY_VERIFY(phone->property("status").toMap()["on"].toBool());QCOMPARE(phone->property("problem").toString(),QString());
+  QMetaObject::invokeMethod(phone,"ask",Q_ARG(QVariant,"pair"),Q_ARG(QVariant,QVariant()));
+  QTRY_COMPARE(phone->property("code").toString(),QString("123456"));
+  auto shown=w->findChild<QObject*>("phoneCode");QVERIFY(shown);QCOMPARE(shown->property("text").toString(),QString("123 456"));
+  // The next look finds the code used and the phone paired: the code leaves the screen by itself.
+  QTRY_COMPARE(phone->property("code").toString(),QString());
+  QTRY_COMPARE(phone->property("status").toMap()["devices"].toList().size(),1);
+  QMetaObject::invokeMethod(phone,"close");QTRY_VERIFY(!phone->property("visible").toBool());
  }
  void opensOnWhatNeedsYou(){
   // Opened plainly: Home. The same data the other pages use, so nothing new can disagree with them.

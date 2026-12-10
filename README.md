@@ -13,10 +13,10 @@ Everything is kept on your computer. Hive has no account and no server of its ow
 
 ## Install
 
-Download the package file `hive-0.1.0-1-x86_64.pkg.tar.zst` from this project's Releases page. Open a terminal in the folder that holds it and run:
+Download the package file `hive-0.2.0-1-x86_64.pkg.tar.zst` from this project's Releases page. Open a terminal in the folder that holds it and run:
 
 ```sh
-sudo pacman -U hive-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U hive-0.2.0-1-x86_64.pkg.tar.zst
 ```
 
 Then open **Hive** from your application launcher.
@@ -34,6 +34,42 @@ Then open **Hive** from your application launcher.
 ## Long requests
 
 One message holds 20,000 characters. For anything longer, open **Briefs** in the project, paste the whole text and choose **Save and ask the team**. A brief can be about a million characters and every saved version is kept.
+
+## Speaking a message (optional)
+
+If `ffmpeg` and `superwhisper` are installed, a **Mic** button appears inside the message box. Press it (or Ctrl+Shift+M), speak, and stop talking: after a two-second pause Hive finishes by itself and adds your words to the message box. It never sends by itself. You can change the pause, or choose Never and finish with the button, in the row under the message box. Ten seconds without speech stops the recording; two minutes is the limit.
+
+Your recording is handed to Superwhisper on this computer and follows the mode you chose there, which may be an online one. Hive keeps no copy. Without those two programs the button is not shown and nothing else changes.
+
+Reading replies aloud is not included: those controls appear only on a computer that already runs a compatible local voice service on port 47900.
+
+## Hive on your phone
+
+Hive can serve a phone-sized page from your computer, so you can read your projects, message your assistants and
+review stuck requests from a phone or tablet. It is off until you turn it on.
+
+1. In Hive, open **App settings**, choose **Hive on your phone…**, and turn phone access on.
+2. Choose where phones connect from: only through this computer (for Tailscale or a similar private link), or
+   phones on your home network.
+3. Choose **Pair a phone**. Open the address shown on the phone (or point its camera at the picture, if `qrencode`
+   is installed) and type the six-digit code. A code works once, for ten minutes and five tries.
+4. On the phone, use the browser's **Add to Home Screen** to keep it like an app.
+
+The phone is a remote control: chats, files and assistants stay on the computer, which must be on. A paired phone
+holds a random key in a cookie; the computer keeps only its hash, and you can remove a phone in the same dialog.
+On a home network the page is not encrypted, so use that choice only on a network you trust. Away from home, use a
+private link such as Tailscale: `tailscale serve --bg --https=8443 http://127.0.0.1:47930`, then enter
+`https://<your-computer>.<tailnet>.ts.net:8443` as the address in the dialog.
+
+In a chat, the picture button beside the message box attaches photos, and a copied photo can be pasted into the box.
+Each picture shows whether it is still uploading or ready; ready pictures go with the message when you press Send.
+If the optional voice tools are installed on the computer (`ffmpeg` and `superwhisper`), a microphone button inside
+the box records on the phone and writes what you said into the draft. It finishes by itself after you stop speaking
+(a two-second pause; the length is a choice under the ⋯ menu on the phone's Home page), or tap it again. Speaking
+never sends anything by itself, and the microphone needs the `https` address.
+
+Not in this version: notifications on the phone, starting projects or connecting assistants from the phone, and
+sending files other than pictures from the phone.
 
 ## Your data
 
@@ -65,7 +101,9 @@ This stops Hive's background services and removes the program. Your projects and
 | Ctrl+N | New project |
 | Ctrl+K | Jump to a project or view |
 | Ctrl+F | Search the open chat; elsewhere, search shared knowledge |
-| Ctrl+Enter | Send |
+| Ctrl+Enter | Post and wake your assistants |
+| Ctrl+Shift+Enter | Post only, without waking anyone |
+| Ctrl+Shift+M | Start or finish speaking a message (when the Mic button is shown) |
 | Alt+Left / Esc, Alt+Right | Back, forward |
 
 ## Building and checking it yourself

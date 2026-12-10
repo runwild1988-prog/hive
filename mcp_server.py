@@ -183,7 +183,7 @@ def answer(hive, message):
         asked = params.get("protocolVersion")
         return ok({"protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
                    "capabilities": {"tools": {}},
-                   "serverInfo": {"name": "hive", "version": "0.1.0"},
+                   "serverInfo": {"name": "hive", "version": "0.2.0"},
                    "instructions": rules()})
     if method == "ping":
         return ok({})

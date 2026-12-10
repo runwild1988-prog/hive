@@ -40,6 +40,68 @@ class Bridge(unittest.TestCase):
         self.assertIsInstance(bridge.handle(dict(op='knowledge',query='" OR * )')),list)
     def test_missing_document_is_explicit(self):
         with self.assertRaises(ValueError):bridge.handle(dict(op='document',ref='absent'))
+    def guide_with(self,status,uses=True,**data):
+        ready=dict(ready=True,problem='',ais=[dict(name='Claude',found=True)])
+        with patch.object(bridge,'setup_status',return_value=ready),patch.object(bridge,'claude_status',return_value=status) as asked,patch.object(bridge,'uses_claude',return_value=uses):
+            tips=bridge.guide(data or dict(home=True))
+        self.asked=asked.call_count
+        return tips
+    def hold_a_wake(self):
+        import health
+        self.fixture.job('queued',0)
+        with self.fixture.db:self.fixture.db.execute("UPDATE deliveries SET detail=?",(health.SIGN_IN,))
+    def test_guide_offers_the_sign_in_when_claude_is_signed_out(self):
+        self.hold_a_wake()
+        for tips in (self.guide_with(dict(loggedIn=False)),self.guide_with(dict(loggedIn=False),room='test')):
+            tip=next(t for t in tips if t['title']=='Claude is signed out on this computer')
+            self.assertEqual((tip['level'],tip['go'],tip['label']),('problem','sign-in-claude','Sign in to Claude'))
+            self.assertIn('1 request to Claude chats is waiting. It is sent by itself once you are signed in.',tip['detail'])
+            self.assertFalse([t for t in tips[:tips.index(tip)] if t['level']!='problem'])    # among the problems, which Home shows first
+        # A request that is held back is not described as delivered and being worked on.
+        self.assertFalse([t for t in self.guide_with(dict(loggedIn=False),room='test') if t['title'].startswith('Working')])
+    def test_guide_says_so_once_signed_in_again(self):
+        self.hold_a_wake()
+        tip=next(t for t in self.guide_with(dict(loggedIn=True)) if t['title'].startswith('Claude'))
+        self.assertEqual((tip['title'],tip['level'],tip['go']),('Claude is signed in again','tip',None))
+        self.assertIn('sent by itself within about a minute',tip['detail'])
+    def test_guide_offers_the_sign_in_before_anything_waits(self):
+        tip=next(t for t in self.guide_with(dict(loggedIn=False)) if t['title'].startswith('Claude'))
+        self.assertEqual((tip['title'],tip['level'],tip['go']),('Claude is signed out on this computer','tip','sign-in-claude'))
+    def test_guide_warns_in_the_last_days_of_the_sign_in(self):
+        import time,datetime
+        at=lambda days:datetime.datetime.fromtimestamp(time.time()+days*86400+600,datetime.timezone.utc).isoformat().replace('+00:00','Z')
+        tip=next(t for t in self.guide_with(dict(loggedIn=True,loginExpiresAt=at(2))) if t['title'].startswith('Claude'))
+        self.assertEqual((tip['title'],tip['level'],tip['go'],tip['label']),('Claude sign-in ends in 2 days','tip','sign-in-claude','Sign in to Claude'))
+        self.assertFalse([t for t in self.guide_with(dict(loggedIn=True,loginExpiresAt=at(20))) if t['title'].startswith('Claude')])
+        self.assertFalse([t for t in self.guide_with(dict(loggedIn=True)) if t['title'].startswith('Claude')])
+    def test_guide_leaves_claude_alone_when_no_project_uses_it(self):
+        self.assertFalse([t for t in self.guide_with(dict(loggedIn=False),uses=False) if t['title'].startswith('Claude')])
+        self.assertEqual(self.asked,0)
+    def test_board_knows_whether_a_project_uses_claude(self):
+        with patch.object(bridge,'stores',return_value=dict(board=(self.fixture.path/'room.db',()))):
+            self.assertFalse(bridge.uses_claude())           # the fixture's one chat is a Codex chat
+            with self.fixture.db:self.fixture.db.execute("UPDATE routes SET provider='claude'")
+            self.assertTrue(bridge.uses_claude())
+        with patch.object(bridge,'stores',return_value=dict(board=(self.fixture.path/'absent.db',()))):
+            self.assertFalse(bridge.uses_claude())
+    def test_sign_in_opens_a_terminal_on_the_assistants_own_sign_in(self):
+        here={'claude':'/usr/bin/claude','foot':'/usr/bin/foot'}
+        with patch.object(bridge.shutil,'which',side_effect=here.get),patch.object(bridge.subprocess,'Popen') as window:
+            result=bridge.handle(dict(op='sign-in',provider='claude'))
+        self.assertEqual(result,dict(started=True,name='Claude',command='claude auth login'))
+        command=window.call_args.args[0]
+        self.assertEqual(command[:3],['/usr/bin/foot','sh','-c'])
+        self.assertTrue(command[3].startswith('/usr/bin/claude auth login; '))
+        # Detached and silent: the app is never left waiting on the window.
+        self.assertTrue(window.call_args.kwargs['start_new_session'])
+        self.assertEqual(window.call_args.kwargs['stdout'],bridge.subprocess.DEVNULL)
+    def test_sign_in_says_what_to_type_when_it_cannot_open_a_window(self):
+        with patch.object(bridge.shutil,'which',side_effect={'claude':'/usr/bin/claude'}.get),patch.object(bridge.subprocess,'Popen') as window:
+            with self.assertRaisesRegex(ValueError,'run: claude auth login'):bridge.handle(dict(op='sign-in',provider='claude'))
+        window.assert_not_called()
+        with patch.object(bridge.shutil,'which',return_value=None):
+            with self.assertRaisesRegex(ValueError,'Claude is not installed'):bridge.handle(dict(op='sign-in',provider='claude'))
+        with self.assertRaisesRegex(ValueError,'cannot open the sign-in'):bridge.handle(dict(op='sign-in',provider='rm -rf'))
     def test_tools_browse(self):
         result=bridge.handle(dict(op='knowledge',tools=True))
         self.assertEqual(result[0]['title'],'Blender')

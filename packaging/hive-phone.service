@@ -1,0 +1,13 @@
+[Unit]
+Description=Hive on your phone (a page served from this computer to phones you have paired)
+
+[Service]
+Type=simple
+# Off until turned on in Hive's App settings. Serves only this computer unless its owner chooses the home network.
+ExecStart=/usr/bin/python3 /usr/share/hive/phone.py serve
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

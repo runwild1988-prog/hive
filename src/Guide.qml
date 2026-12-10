@@ -26,7 +26,8 @@ Popup {
     function check(){if(app.started && app.api("guide",{op:"guide",room:app.roomId}))checking=true}
     function go(target){
         close()
-        if(target==="new")app.editGroup(true)
+        if(app.signInFor(target))app.signIn(app.signInFor(target))
+        else if(target==="new")app.editGroup(true)
         else if(target==="settings")app.editGroup(false)
         else if(target==="assistants")app.showAssistants()
         else if(target)app.showPage(target)

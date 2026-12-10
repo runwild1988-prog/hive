@@ -15,7 +15,7 @@
 #include "backend.h"
 int main(int argc,char **argv){
     ::umask(0077);
-    QGuiApplication app(argc,argv);app.setApplicationName("hive");app.setOrganizationName("Hive");app.setApplicationVersion("0.1.0");app.setDesktopFileName("hive");
+    QGuiApplication app(argc,argv);app.setApplicationName("hive");app.setOrganizationName("Hive");app.setApplicationVersion("0.2.0");app.setDesktopFileName("hive");
     auto args=app.arguments();QString room;int pos=args.indexOf("--room");if(pos>=0 && pos+1<args.size())room=args[pos+1];
     QString view;pos=args.indexOf("--view");if(pos>=0 && pos+1<args.size())view=args[pos+1];
     QString chat;pos=args.indexOf("--chat");if(pos>=0 && pos+1<args.size())chat=args[pos+1];

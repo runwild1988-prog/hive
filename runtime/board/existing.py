@@ -49,6 +49,17 @@ def posted(db,room,mid,sender,key,body,root_hint=None):
 class ChatUnavailable(Exception):
     """No delivery attempt was made; the same job may wait safely."""
 
+class SignInNeeded(ChatUnavailable):
+    """The assistant's own program is signed out here. Nothing was sent; the job waits and is sent after sign-in."""
+
+def claude_signed_in():
+    """Ask Claude's own program, locally, whether it is signed in. Unknown counts as yes: the send itself then decides."""
+    try:
+        result=subprocess.run(['claude','auth','status'],capture_output=True,text=True,timeout=10)
+        return json.loads(result.stdout).get('loggedIn') is not False
+    except (OSError,subprocess.SubprocessError,ValueError,AttributeError,TypeError):
+        return True
+
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
 
@@ -97,7 +108,10 @@ def deliver(job,state,member,room_name):
     note+=f" Hive rules version {rules_version}: run {base} rules before first work, or if this version differs from the rules already read in this conversation. Reuse unchanged rules. "
     note+=f" Check {base} team for teammates’ current claims and progress before starting work."
     if member['provider']=='codex':
-        result=subprocess.run(['codex','queue','--resume','--thread',member['chat'],'--message',note],capture_output=True,text=True,timeout=40,check=True)
+        # Existing desktop chats must use the desktop client's compatible queue protocol.
+        desktop_cli=Path('/usr/lib/chatgpt/resources/codex')
+        queue_cli=str(desktop_cli) if desktop_cli.is_file() and os.access(desktop_cli,os.X_OK) else 'codex'
+        result=subprocess.run([queue_cli,'queue','--resume','--thread',member['chat'],'--message',note],capture_output=True,text=True,timeout=40,check=True)
         if 'warn' in result.stderr.lower() or 'failed' in result.stderr.lower():
             return 'Queued; background resume reported a warning. Awaiting original chat.'
 
@@ -139,6 +153,8 @@ def deliver(job,state,member,room_name):
             raise ChatUnavailable('Waiting for the exact Claude chat to be open with a unique name')
         s=matches[0]
         mode=relay_mode(s,Path.home())
+        # The relay below runs Claude's own program, which has its own sign-in, apart from the desktop app's.
+        if not claude_signed_in():raise SignInNeeded(health.SIGN_IN)
         directive=f"Call SendMessage once to {s['name']!r} with the exact message below, then stop.\n"+note
         subprocess.run(['claude','-p','--tools','SendMessage','--allowedTools','SendMessage','--permission-mode',mode,
                         '--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--setting-sources','','--no-session-persistence'],
@@ -174,9 +190,18 @@ def dispatch(db,job,state):
         detail=deliver(job,state,member,room[0]) or ('Awaiting read receipt' if job['ticket'].startswith('read-') else 'Awaiting reply from original chat')
         status='waiting'
     except ChatUnavailable as exc:
-        with db:db.execute("UPDATE deliveries SET state='queued',started=?,detail=? WHERE ticket=? AND state='sending'",(time.time()+30,str(exc),job['ticket']))
+        with db:db.execute("UPDATE deliveries SET state='queued',started=?,detail=? WHERE ticket=? AND state='sending'",(time.time()+(60 if isinstance(exc,SignInNeeded) else 30),str(exc),job['ticket']))
         return
     except Exception as exc:
         status='unconfirmed'
         detail=str(exc) if isinstance(exc,(ValueError,error.HTTPError)) else type(exc).__name__
+        if isinstance(exc,subprocess.CalledProcessError):
+            # Classify known failures without storing raw provider output or credentials.
+            output=(str(exc.stdout or '')+' '+str(exc.stderr or '')).lower()
+            if 'failed to authenticate' in output or 'run `claude auth login`' in output:
+                # The relay had started, so this text does not prove that nothing was sent: it stays for the owner to
+                # review. Only the sign-in check before the relay (SignInNeeded) may wait and send by itself.
+                detail=health.SIGN_IN_OLD
+            elif 'cannot queue through an embedded app server' in output:
+                detail='Codex queue client conflicts with the desktop server; check desktop client selection'
     with db:db.execute("UPDATE deliveries SET state=?,detail=? WHERE ticket=? AND state='sending'",(status,detail,job['ticket']))

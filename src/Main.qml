@@ -8,6 +8,17 @@ ApplicationWindow {
     id: app
     width:1180;height:820;minimumWidth:900;minimumHeight:600;visible:true
     title:qsTr("Hive — your AI workspace")
+    header: Rectangle {
+        objectName:"windowDragBar";height:32;color:app.theme.sidebar
+        Label {anchors.left:parent.left;anchors.leftMargin:14;anchors.verticalCenter:parent.verticalCenter;text:qsTr("⠿  Hive · drag to move");color:app.theme.muted;font.pixelSize:12}
+        Label {anchors.right:parent.right;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter;text:qsTr("Across screens: drag · Workspaces: Super + Shift + number");color:app.theme.muted;font.pixelSize:11}
+        MouseArea {
+            objectName:"windowDragHandle";anchors.fill:parent;cursorShape:Qt.SizeAllCursor;acceptedButtons:Qt.LeftButton
+            onPressed:mouse=>{if(!app.startSystemMove())app.say(qsTr("Hold Super and drag the window, or use Super + Shift + Ctrl + an arrow to move it to another screen."))}
+            Accessible.role:Accessible.Grip;Accessible.name:qsTr("Move Hive window")
+        }
+        Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:app.theme.line}
+    }
     // A restrained cyber-terminal palette drawn from the original bee artwork.
     property int providerRevision:0
     onActiveChanged:if(active)providerRevision++
@@ -206,7 +217,38 @@ ApplicationWindow {
         if(api("knowledge",{op:"knowledge",query:searchBox.text,project:knowledgeProject,room:roomId,tools:toolsOnly.checked,browse:!!knowledgeProject}))searchRequested=key
     }
     function saveDraft(){if(!loadingDraft && roomId)backend.saveDraft(roomId,composer.text,files,requestId,quiet.checked)}
-    function send(){if(!requestId)requestId=Date.now()+"-"+Math.random();saveDraft();command(quiet.checked?"update":"post",{value:composer.text,attach:files,request:requestId})}
+    property var spokenQueue:[]
+    function nextSpoken(){if(readReplies && active && page==="Chat" && backend.voiceState==="idle" && spokenQueue.length){let next=spokenQueue[0];spokenQueue=spokenQueue.slice(1);backend.speak(next)}}
+    property bool readReplies:false
+    onReadRepliesChanged:{if(!readReplies)spokenQueue=[]}
+    property int voicePause:[0,1,2,3,5].includes(Number(backend.preference("voicePause"))) && backend.preference("voicePause")!==""?Number(backend.preference("voicePause")):2
+    property real voiceSeconds:0
+    property real voiceRemaining:-1
+    onVoicePauseChanged:backend.setPreference("voicePause",String(voicePause))
+    function toggleDictation(){
+        if(!canDictate)return
+        if(backend.voiceState==="recording")backend.finishVoice()
+        else if(backend.voiceState==="idle" && roomId){voiceRoom=roomId;voiceSeconds=0;voiceRemaining=-1;backend.startVoice(voicePause)}
+    }
+    function postWithWake(wake){
+        if(!roomId || busy || !["idle","speaking"].includes(backend.voiceState) || (!composer.text.trim() && !files.length))return
+        if(quiet.checked===wake){quiet.checked=!wake;requestId=""}
+        send()
+    }
+    property string voiceRoom:""
+    // Voice depends on optional tools. A computer without them shows no voice controls at all.
+    property bool canDictate:backend.dictationAvailable()
+    property bool canReadAloud:backend.readAloudAvailable()
+    onRoomIdChanged:{backend.stopVoice();readReplies=false}
+    onPageChanged:{if(page!=="Chat"){backend.stopVoice();readReplies=false}else{canDictate=backend.dictationAvailable();canReadAloud=backend.readAloudAvailable()}}
+    Connections {
+        target:backend
+        function onVoiceTiming(seconds,remaining){app.voiceSeconds=seconds;app.voiceRemaining=remaining}
+        function onVoiceText(text){if(app.voiceRoom===app.roomId){composer.text+=(composer.text && !composer.text.endsWith(" ")?" ":"")+text;composer.forceActiveFocus()}}
+        function onVoiceError(text){app.spokenQueue=[];app.readReplies=false;app.say(text,true)}
+        function onVoiceChanged(){if(backend.voiceState==="idle")Qt.callLater(app.nextSpoken)}
+    }
+    function send(){if(backend.voiceState==="recording" || backend.voiceState==="transcribing")return;if(!requestId)requestId=Date.now()+"-"+Math.random();saveDraft();command(quiet.checked?"update":"post",{value:composer.text,attach:files,request:requestId})}
 
     // ── Navigation: every move can be undone with Back ──────────────────────
     function snapshot(){return {page:page,room:roomId,project:knowledgeProject,query:searchBox.text,tools:toolsOnly.checked,record:record,result:selectedReport}}
@@ -298,8 +340,13 @@ ApplicationWindow {
     // Asks again which assistants are installed, without restarting Hive.
     function checkAssistants(){api("assistants",{op:"setup-status"})}
     function showAssistants(){checkAssistants();assistantsDialog.open()}
+    // Opens the assistant's own sign-in in a terminal window (bridge.py sign_in). Then looks again every few seconds, so the
+    // notice goes away by itself once the person has signed in.
+    function signIn(provider){api("sign-in",{op:"sign-in",provider:provider})}
+    function signInFor(go){return String(go || "").indexOf("sign-in-")===0?String(go).slice(8):""}
     function homeGo(item){
         if(item.room)openRoom(item.room)
+        else if(signInFor(item.go))signIn(signInFor(item.go))
         else if(item.go==="assistants")showAssistants()
         else if(item.go==="new")editGroup(true)
         else if(item.go==="settings")editGroup(false)
@@ -357,6 +404,9 @@ ApplicationWindow {
     Timer {id:changeDelay;interval:400;onTriggered:app.refresh()}
     Timer {id:searchDelay;interval:350;onTriggered:app.search()}
     Timer {id:noticeTimer;interval:app.undoTokens.length?20000:7000;onTriggered:app.say("")}
+    // After Sign in was chosen: look again every five seconds, for five minutes at most.
+    Timer {id:signInWatch;objectName:"signInWatch";property int left:0;interval:5000;repeat:true
+        onTriggered:{if(--left<=0)stop();app.loadHome();if(guide.visible)guide.check();app.refresh()}}
     Timer {id:previewDelay;interval:300;onTriggered:{
         if(!composer.text.includes("@") || quiet.checked || !app.roomId)return
         if(app.api("preview",{op:"room",action:"preview",room:app.roomId,value:composer.text.slice(0,20000)}))app.previewFor=composer.text;else restart()
@@ -384,7 +434,15 @@ ApplicationWindow {
                 app.previewText=value.error?value.error:(Array.isArray(value) && value.length?qsTr("Wakes: %1").arg(value.join(", ")):qsTr("Wakes nobody"))
                 return
             }
-            if(tag==="home"){if(Array.isArray(value))app.homeFindings=value;return}
+            if(tag==="home"){
+                if(Array.isArray(value)){app.homeFindings=value;if(signInWatch.running && !value.some(f=>app.signInFor(f.go)))signInWatch.stop()}
+                return
+            }
+            if(tag==="sign-in"){
+                if(value.error){app.say(value.error,true);return}
+                app.say(qsTr("A terminal window opened for %1's sign-in. Waiting requests are sent by themselves once you are signed in.").arg(value.name || ""))
+                signInWatch.left=60;signInWatch.restart();return
+            }
             if(tag==="briefs"){if(Array.isArray(value))app.briefs=value;return}
             if(tag==="brief-open"){
                 if(value.error){app.say(value.error,true);return}
@@ -447,6 +505,10 @@ ApplicationWindow {
                     let oldLast=app.messages.length?app.messages[app.messages.length-1].id:0
                     let newLast=merged.length?merged[merged.length-1].id:0
                     let follow=newLast>oldLast || feed.atYEnd || !app.messages.length,pos=feed.contentY
+                    if(app.readReplies && oldLast>0 && app.active){
+                        let fresh=merged.filter(m=>m.id>oldLast && m.name!==app.ownerName && (!m.kind || m.kind==="message"))
+                        if(fresh.length){app.spokenQueue=app.spokenQueue.concat(fresh.map(m=>m.name+": "+m.body)).slice(-20);Qt.callLater(app.nextSpoken)}
+                    }
                     app.messages=merged
                     Qt.callLater(()=>{if(follow){feed.forceLayout();feed.positionViewAtEnd();latestSettle.restart()}else feed.contentY=pos})
                 }
@@ -758,6 +820,7 @@ ApplicationWindow {
                                 Tag {text:app.kindLabels[bubble.modelData.kind] || ""}
                                 Item {Layout.fillWidth:true}
                                 RowLayout {opacity:over.hovered?1:0;spacing:0
+                                    Action {text:qsTr("Read aloud");visible:app.canReadAloud;implicitHeight:30;onClicked:backend.speak(bubble.modelData.body)}
                                     Action {text:qsTr("Quote");implicitHeight:30;onClicked:app.quote(bubble.modelData)}
                                     Action {text:qsTr("Save as note");implicitHeight:30;onClicked:app.noteFrom(bubble.modelData)}
                                     Action {text:qsTr("Copy");implicitHeight:30;onClicked:{backend.copy(bubble.modelData.body);app.say(qsTr("Copied."))}}
@@ -811,20 +874,37 @@ ApplicationWindow {
                 Rectangle {
                     visible:app.found===null
                     Layout.fillWidth:true;Layout.preferredHeight:app.composerHeight || Math.min(220,Math.max(94,composer.contentHeight+30));color:"#111824";radius:12;border.color:composer.activeFocus?"#66e3ed":"#3e5068"
-                    ScrollView {id:composerScroll;anchors.fill:parent;anchors.margins:8;clip:true;contentWidth:availableWidth
+                    ScrollView {id:composerScroll;anchors.fill:parent;anchors.margins:8;anchors.rightMargin:62;clip:true;contentWidth:availableWidth
                         TextArea {
                             id:composer;objectName:"composer";width:composerScroll.availableWidth;placeholderTextColor:"#9aaac3";placeholderText:qsTr("› Message the group… or drop files here");wrapMode:TextEdit.Wrap;selectByMouse:true;background:null
                             onTextChanged:{app.requestId="";app.saveDraft();if(text.includes("@"))previewDelay.restart()}
-                            Keys.onPressed:event=>{if(event.key===Qt.Key_Return && event.modifiers & Qt.ControlModifier){app.send();event.accepted=true}}
+
                         }
+                    }
+                    Button {
+                        id:composerMic;objectName:"voiceButton";visible:app.canDictate;z:2;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:8;width:44;height:44
+                        text:backend.voiceState==="recording"?"■":qsTr("Mic");highlighted:backend.voiceState==="recording"
+                        background:Rectangle {radius:10;color:backend.voiceState==="recording"?"#803954":app.theme.raised;border.color:app.theme.cyan}
+                        contentItem:Label {text:composerMic.text;color:app.theme.cyan;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;font.pixelSize:12}
+                        enabled:!!app.roomId && (backend.voiceState==="idle" || backend.voiceState==="recording")
+                        Accessible.name:backend.voiceState==="recording"?qsTr("Finish dictation"):qsTr("Start dictation")
+                        ToolTip.visible:hovered;ToolTip.text:qsTr("Start / finish dictation · Ctrl+Shift+M")
+                        onClicked:app.toggleDictation()
                     }
                     DropArea {anchors.fill:parent;onDropped:drop=>{let next=app.files.slice();for(let u of drop.urls){if(String(u).startsWith("file://"))next.push(decodeURIComponent(String(u).slice(7)))}app.files=next;drop.acceptProposedAction()}}
                 }
                 Flow {Layout.fillWidth:true;spacing:5;visible:app.found===null && app.files.length>0
                     Repeater {model:app.files;Action {required property string modelData;text:"× "+modelData.split("/").pop();onClicked:app.files=app.files.filter(f=>f!==modelData)}}
                 }
+                Flow {Layout.fillWidth:true;spacing:8;visible:app.found===null && (app.canDictate || app.canReadAloud)
+                    Button {objectName:"voiceStop";text:qsTr("Stop voice");visible:backend.voiceState!=="idle";onClicked:{app.spokenQueue=[];app.readReplies=false;backend.stopVoice()}}
+                    Label {text:qsTr("Finish after pause:");topPadding:14;visible:app.canDictate}
+                    ComboBox {objectName:"voicePause";visible:app.canDictate;width:150;model:[qsTr("Never"),qsTr("1 second"),qsTr("2 seconds"),qsTr("3 seconds"),qsTr("5 seconds")];currentIndex:[0,1,2,3,5].indexOf(app.voicePause);enabled:backend.voiceState==="idle";onActivated:app.voicePause=[0,1,2,3,5][currentIndex]}
+                    CheckBox {objectName:"readReplies";visible:app.canReadAloud;text:qsTr("Read new replies");checked:app.readReplies;onToggled:{app.readReplies=checked;if(!checked)backend.stopVoice()}}
+                    Label {topPadding:14;text:({idle:app.canDictate && app.canReadAloud?qsTr("Dictation uses Superwhisper · read-aloud uses local voice"):app.canDictate?qsTr("Dictation uses Superwhisper"):qsTr("Read-aloud uses local voice"),starting:qsTr("Starting…"),recording:qsTr("Listening %1 s%2 · Ctrl+Shift+M to finish").arg(Math.floor(app.voiceSeconds)).arg(app.voiceRemaining>=0 && app.voiceRemaining<app.voicePause?qsTr(" · finishing in %1 s").arg(app.voiceRemaining.toFixed(1)):""),transcribing:qsTr("Transcribing…"),preparing:qsTr("Preparing voice…"),speaking:qsTr("Speaking…")})[backend.voiceState] || "";color:app.theme.cyan;font.pixelSize:11}
+                }
                 RowLayout {Layout.fillWidth:true;visible:app.found===null
-                    Button {objectName:"sendButton";text:quiet.checked?qsTr("Post only"):qsTr("Post and wake");highlighted:true;enabled:!app.busy && !!app.roomId && (!!composer.text.trim() || app.files.length>0);onClicked:app.send()}
+                    Button {objectName:"sendButton";text:quiet.checked?qsTr("Post only"):qsTr("Post and wake");highlighted:true;enabled:backend.voiceState!=="recording" && backend.voiceState!=="transcribing" && !app.busy && !!app.roomId && (!!composer.text.trim() || app.files.length>0);ToolTip.visible:hovered;ToolTip.text:qsTr("Ctrl+Enter: post and wake · Ctrl+Shift+Enter: post only");onClicked:app.send()}
                     CheckBox {id:quiet;text:qsTr("Post only");onToggled:{app.requestId="";app.saveDraft()}}
                     Action {text:qsTr("Attach files…");onClicked:{app.pickerTarget="chat";backend.chooseFiles()}}
                     Small {objectName:"recipients";Layout.fillWidth:true;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight;maximumLineCount:2;text:app.recipients}
@@ -986,7 +1066,7 @@ ApplicationWindow {
                 TextField {id:briefTitle;objectName:"briefTitle";Layout.fillWidth:true;placeholderText:qsTr("Title");maximumLength:160;onTextEdited:app.briefDirty=true}
                 Rectangle {
                     Layout.fillWidth:true;Layout.fillHeight:true;color:"#111824";radius:12;border.color:briefBody.activeFocus?"#66e3ed":"#3e5068"
-                    ScrollView {id:briefScroll;anchors.fill:parent;anchors.margins:8;clip:true;contentWidth:availableWidth
+                    ScrollView {id:briefScroll;anchors.fill:parent;anchors.margins:8;anchors.rightMargin:62;clip:true;contentWidth:availableWidth
                         TextArea {
                             id:briefBody;objectName:"briefBody";width:briefScroll.availableWidth;placeholderTextColor:"#9aaac3";placeholderText:qsTr("Write or paste the whole thing here. Length is not a problem.")
                             wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;selectByMouse:true;background:null
@@ -1081,6 +1161,7 @@ ApplicationWindow {
                                     id:issueRow
                                     required property var modelData;Layout.fillWidth:true
                                     Small {Layout.fillWidth:true;text:"#"+issueRow.modelData.mid+" · "+issueRow.modelData.target+" · "+(app.stateLabels[issueRow.modelData.state] || issueRow.modelData.state)+" · "+app.age(issueRow.modelData.age_seconds)+"\n"+issueRow.modelData.detail}
+                                    Action {visible:/^Claude (is signed out|sign-in expired)/.test(String(issueRow.modelData.detail || ""));text:qsTr("Sign in to Claude");highlighted:true;enabled:!app.busy;onClicked:app.signIn("claude")}
                                     Action {text:qsTr("Open chat");onClicked:app.openRoom(issueGroup.modelData.id)}
                                     Action {text:qsTr("Retry…");enabled:!app.busy;onClicked:{retryDialog.ticket=issueRow.modelData.ticket;retryDialog.group=issueGroup.modelData.id;retryDialog.open()}}
                                     Action {text:qsTr("Dismiss");enabled:!app.busy;onClicked:app.command("dismiss",{value:issueRow.modelData.ticket},issueGroup.modelData.id)}
@@ -1296,6 +1377,7 @@ ApplicationWindow {
 
     // ── Built-in Guide (F1) ─────────────────────────────────────────────────
     Guide {id:guide;objectName:"guide";app:app}
+    Phone {id:phoneDialog;objectName:"phone";app:app}
     // First start only: a short arrival over the setup form (FirstStart.qml). Not in --smoke runs, so their pictures show the form.
     FirstStart {id:firstStart;objectName:"firstStart";anchors.fill:parent;z:900;base:app.theme.base;accent:app.theme.cyan;ink:app.theme.text;muted:app.theme.muted
         property bool shown:false
@@ -1317,7 +1399,8 @@ ApplicationWindow {
                      {label:qsTr("Search this chat"),hint:qsTr("Do"),inGroup:true,run:()=>{app.showPage("Chat");app.chatSearchOpen=true;chatSearch.forceActiveFocus()}},
                      {label:qsTr("Group settings: add or remove assistants"),hint:qsTr("Do"),inGroup:true,run:()=>app.editGroup(false)},
                      {label:qsTr("Mark this group read"),hint:qsTr("Do"),inGroup:true,run:()=>app.command("mark-room",{})},
-                     {label:qsTr("App settings"),hint:qsTr("Do"),run:()=>{ccwAddress.text=app.ccw;plainMessages.checked=!app.rich;appSettings.open()}}]
+                     {label:qsTr("App settings"),hint:qsTr("Do"),run:()=>{ccwAddress.text=app.ccw;plainMessages.checked=!app.rich;appSettings.open()}},
+                     {label:qsTr("Hive on your phone"),hint:qsTr("Do"),run:()=>phoneDialog.open()}]
                 .filter(c=>!!app.roomId || !c.inGroup))
             .filter(c=>c.label.toLowerCase().includes(jump.text.trim().toLowerCase()))
         function pick(choice){
@@ -1387,6 +1470,7 @@ ApplicationWindow {
             Label {text:qsTr("Optional CCW attachment")}
             Small {Layout.fillWidth:true;text:qsTr("Enter your CCW address to show an Open CCW shortcut. Leave blank to keep it detached. Bee is not part of this app.")}
             TextField {id:ccwAddress;Layout.fillWidth:true;placeholderText:"http://127.0.0.1:…"}
+            Button {objectName:"openPhone";text:qsTr("Hive on your phone…");onClicked:{appSettings.reject();phoneDialog.open()}}
             Small {text:qsTr("Hive runs locally. Closing this window does not stop its services.")}
         }
         onAccepted:{
@@ -1437,6 +1521,9 @@ ApplicationWindow {
         onAccepted:if(deleteName.text===app.roomName)app.command("delete",{value:app.roomName});else app.say(qsTr("Group name did not match; nothing deleted"),true)
     }
 
+    Shortcut {sequence:"Ctrl+Shift+M";enabled:app.canDictate && app.page==="Chat" && !!app.roomId && app.found===null && !app.overlayOpen;onActivated:app.toggleDictation()}
+    Shortcut {sequences:["Ctrl+Return","Ctrl+Enter"];enabled:app.page==="Chat" && app.found===null && !app.overlayOpen;onActivated:app.postWithWake(true)}
+    Shortcut {sequences:["Ctrl+Shift+Return","Ctrl+Shift+Enter"];enabled:app.page==="Chat" && app.found===null && !app.overlayOpen;onActivated:app.postWithWake(false)}
     Shortcut {sequence:"Ctrl+0";onActivated:app.showPage("Home")}
     Shortcut {sequence:"Ctrl+1";onActivated:app.showPage("Chat")}
     Shortcut {sequence:"Ctrl+2";onActivated:app.showPage("Knowledge")}

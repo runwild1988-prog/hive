@@ -7,6 +7,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QTcpSocket>
+#include <QHostAddress>
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
@@ -15,7 +17,7 @@
 #include <QTextDocument>
 #include <signal.h>
 #include <unistd.h>
-Backend::~Backend(){for(auto p:jobs.values()){if(p->processId()>0)::kill(-p->processId(),SIGTERM);p->waitForFinished(1000);}}
+Backend::~Backend(){stopVoice();for(auto p:jobs.values()){if(p->processId()>0)::kill(-p->processId(),SIGTERM);p->waitForFinished(1000);}}
 bool Backend::request(const QString &tag,const QVariantMap &data){
     if(jobs.contains(tag))return false;
     auto p=new QProcess(this);jobs.insert(tag,p);
@@ -128,3 +130,49 @@ bool Backend::openProvider(const QString &provider){
     if(provider=="grok")return QProcess::startDetached("gtk-launch",{"grok-bot"});
     return false;
 }
+
+static QString voiceScript(){
+    QString bridge=qEnvironmentVariable("HIVE_BRIDGE");
+    if(bridge.isEmpty()){bridge="/usr/share/hive/bridge.py";if(!QFileInfo::exists(bridge))bridge=QDir::homePath()+"/Work/hive/bridge.py";}
+    return QFileInfo(bridge).absolutePath()+"/voice.py";
+}
+// Voice is optional. The window asks these before it shows any voice control, so a computer
+// without the tools sees none. HIVE_VOICE=on/off is for the tests, which have no microphone.
+static int voiceForced(){auto v=qEnvironmentVariable("HIVE_VOICE");return v=="on"?1:v=="off"?0:-1;}
+bool Backend::dictationAvailable() const {
+    if(voiceForced()>=0)return voiceForced();
+    return QFileInfo::exists(voiceScript()) && !QStandardPaths::findExecutable("ffmpeg").isEmpty() && !QStandardPaths::findExecutable("superwhisper").isEmpty();
+}
+bool Backend::readAloudAvailable() const {
+    if(voiceForced()>=0)return voiceForced();
+    if(!QFileInfo::exists(voiceScript()) || QStandardPaths::findExecutable("ffplay").isEmpty())return false;
+    QTcpSocket probe;probe.connectToHost(QHostAddress::LocalHost,47900);   // the local voice service, when this computer has one
+    return probe.waitForConnected(150);
+}
+// Voice is separate from the short-lived board request adapter. Stop affects only this job's process group.
+void Backend::runVoice(const QString &action,const QString &text,int pauseSeconds){
+    stopVoice();
+    auto script=voiceScript();
+    if(!QFileInfo::exists(script)){emit voiceError(tr("The voice adapter is not installed."));return;}
+    auto p=new QProcess(this);speech=p;speechState="starting";emit voiceChanged();
+    p->setChildProcessModifier([]{::setsid();});
+    connect(p,&QProcess::readyReadStandardOutput,this,[this,p]{
+        while(p->canReadLine()){
+            auto data=QJsonDocument::fromJson(p->readLine()).object();
+            if(speech!=p)continue;
+            if(data.contains("state")){speechState=data["state"].toString();emit voiceChanged();}
+            if(data.contains("seconds"))emit voiceTiming(data["seconds"].toDouble(),data["remaining"].toDouble(-1));
+            if(data.contains("text"))emit voiceText(data["text"].toString());
+            if(data.contains("error"))emit voiceError(data["error"].toString());
+        }
+    });
+    connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError error){if(speech==p && error==QProcess::FailedToStart){speech=nullptr;speechState="idle";emit voiceChanged();emit voiceError(tr("Could not start voice."));p->deleteLater();}});
+    connect(p,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,p](int code,QProcess::ExitStatus){if(speech==p){speech=nullptr;speechState="idle";emit voiceChanged();if(code)emit voiceError(tr("Voice stopped unexpectedly."));}p->deleteLater();});
+    QStringList args{script,action};if(action=="listen")args.append(QString::number(pauseSeconds));
+    p->start("/usr/bin/python",args);
+    if(action=="speak"){p->write(text.toUtf8());p->closeWriteChannel();}
+}
+void Backend::startVoice(int pauseSeconds){runVoice("listen",QString(),pauseSeconds);}
+void Backend::finishVoice(){if(speech && speechState=="recording"){speechState="transcribing";emit voiceChanged();speech->write("stop\n");}}
+void Backend::speak(const QString &text){QTextDocument doc;doc.setMarkdown(text,QTextDocument::MarkdownNoHTML);runVoice("speak",doc.toPlainText());}
+void Backend::stopVoice(){if(!speech)return;auto p=speech;speech=nullptr;if(p->processId()>0)::kill(-p->processId(),SIGTERM);if(!p->waitForFinished(1000) && p->processId()>0){::kill(-p->processId(),SIGKILL);p->waitForFinished(1000);}speechState="idle";emit voiceChanged();}
