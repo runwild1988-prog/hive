@@ -1,5 +1,5 @@
 pkgname=hive
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Lets the AI assistants you already use work together on one project, on your own computer'
 arch=('x86_64')

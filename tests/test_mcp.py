@@ -129,6 +129,42 @@ class Connector(unittest.TestCase):
             failed,why=self.use('hive_post',text='Invalid',attachments=bad)
             self.assertTrue(failed,why)
 
+    def test_text_that_starts_with_a_dash_is_text(self):
+        # A list written without spaces, or a one-word answer, once reached the board as an unknown option.
+        for words in ('-done','-one\n-two','--force was the cause','-v'):
+            failed,posted=self.use('hive_post',text=words)
+            self.assertFalse(failed,posted)
+        reply=self.use('hive_reply',ticket='wake-test',text='-fixed')
+        self.assertFalse(reply[0],reply[1])
+        self.assertFalse(self.use('hive_claim',title='-odd task name')[0])
+        self.assertTrue(self.use('hive_save_note',text='-a note that starts with a dash',evidence='-and so does this')[1]['ref'].startswith('note/'))
+        with closing(sqlite3.connect(self.fixture.path/'room.db')) as db:
+            bodies=[r[0] for r in db.execute("SELECT body FROM messages WHERE id>1 ORDER BY id")]
+        self.assertEqual(bodies,['-done','-one\n-two','--force was the cause','-v','-fixed','Claimed: -odd task name'])
+    def test_one_answer_can_name_the_other_requests_it_answers(self):
+        with closing(sqlite3.connect(self.fixture.path/'room.db')) as db,db:
+            db.execute("INSERT INTO messages VALUES('test',2,'owner',NULL,'task 2','2026-11-01T00:00:01Z','2')")
+            db.execute("INSERT INTO deliveries VALUES('wake-second','test',2,2,'Alice','a','test-route',1,'waiting',0,'')")
+            db.execute("INSERT INTO deliveries VALUES('wake-bobs','test',2,2,'Bob','b','test-route',2,'waiting',0,'')")
+        self.assertIn('covers',next(t for t in self.send('tools/list')['result']['tools'] if t['name']=='hive_reply')['inputSchema']['properties'])
+        self.assertEqual(self.use('hive_delivery',ticket='wake-second')[1][-1]['your_open_requests'],[dict(ticket='wake-test',message=1)])
+        # Someone else's request, or something that is not a request ID, is refused and nothing is posted.
+        for bad in (['wake-bobs'],['wake-test,wake-bobs'],['read-x'],'wake-test',['wake-test']*11):
+            failed,why=self.use('hive_reply',ticket='wake-second',text='Both done',covers=bad)
+            self.assertTrue(failed,why)
+        with closing(sqlite3.connect(self.fixture.path/'room.db')) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE id>2").fetchone()[0],0)
+        reply=self.use('hive_reply',ticket='wake-second',text='Both done',covers=['wake-test'])[1]
+        self.assertEqual(self.use('hive_reply_status',ticket='wake-test')[1],dict(replied=False,message_id=None,state='replied',covered_by=reply['id']))
+        with closing(sqlite3.connect(self.fixture.path/'room.db')) as db:
+            self.assertEqual(db.execute("SELECT state FROM deliveries WHERE ticket='wake-bobs'").fetchone()[0],'waiting')
+    def test_malformed_calls_do_not_stop_the_connection(self):
+        self.assertEqual(self.send('tools/call',['hive_inbox'])['error']['code'],-32602)
+        self.assertEqual(self.send('tools/call',dict(name='hive_inbox',arguments=['x']))['error']['code'],-32602)
+        self.assertEqual(self.send('initialize','2025-06-18')['error']['code'],-32602)
+        self.assertEqual(self.send('ping')['result'],{})
+        self.assertEqual(self.use('hive_inbox')[1][0]['id'],1)
+
     def test_mistakes_come_back_as_readable_answers(self):
         self.send('initialize',dict(protocolVersion='1999-01-01',capabilities={},clientInfo=dict(name='test',version='1')))
         failed,why=self.use('hive_delivery',ticket='wake-someone-elses')

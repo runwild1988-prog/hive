@@ -54,6 +54,49 @@ private slots:
   QSignalSpy errors(&b,&Backend::voiceError);QMetaObject::invokeMethod(w,"toggleDictation");QTest::qWait(100);QCOMPARE(b.voiceState(),QString("idle"));QCOMPARE(errors.count(),0);
   QVERIFY(w->findChild<QQuickItem*>("composer")->isVisible());QVERIFY(w->findChild<QQuickItem*>("sendButton")->isVisible());
  }
+ void anIdleWindowWithActiveTasksStopsRedrawing(){
+  // The task bee bobs only while someone is using the window. Left alone, the window must stop drawing frames.
+  qputenv("HIVE_FIXTURE_CLAIM","1");auto restore=qScopeGuard([]{qunsetenv("HIVE_FIXTURE_CLAIM");});
+  Backend b;b.setPreference("reducedMotion","");QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.rootContext()->setContextProperty("initialRoom","test");e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_COMPARE(w->property("roomId").toString(),QString("test"));QTRY_VERIFY(w->property("started").toBool());
+  w->setProperty("restAfter",400);w->requestActivate();QTRY_VERIFY(w->isActive());
+  QVariant claims;QMetaObject::invokeMethod(w,"activeClaims",Q_RETURN_ARG(QVariant,claims),Q_ARG(QVariant,QString("test")));QCOMPARE(claims.toList().size(),1);
+  int frames=0;connect(w,&QQuickWindow::frameSwapped,this,[&frames]{++frames;});
+  // In use: the bee moves, so frames keep coming.
+  QTest::mouseMove(w,QPoint(200,200));QTRY_VERIFY(w->property("attended").toBool());
+  frames=0;QTest::qWait(300);QVERIFY2(frames>=5,qPrintable(QString("only %1 frames while in use").arg(frames)));
+  // Left alone: it settles, and nothing is drawn any more.
+  QTRY_VERIFY_WITH_TIMEOUT(!w->property("attended").toBool(),3000);QTest::qWait(200);
+  frames=0;QTest::qWait(1000);QVERIFY2(frames<=2,qPrintable(QString("%1 frames in an idle second").arg(frames)));
+  // The next key or pointer use brings it back.
+  QTest::keyClick(w,Qt::Key_Shift);QTRY_VERIFY(w->property("attended").toBool());
+  frames=0;QTest::qWait(300);QVERIFY2(frames>=5,qPrintable(QString("only %1 frames after returning").arg(frames)));
+  // Reduce motion still means no motion at all.
+  w->setProperty("reducedMotion",true);QTest::qWait(200);frames=0;QTest::qWait(500);QVERIFY2(frames<=2,qPrintable(QString("%1 frames with motion reduced").arg(frames)));
+  b.setPreference("reducedMotion","");
+ }
+ void timedRefreshSlowsWhenTheWindowIsNotInUse(){
+  Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_VERIFY(w->property("started").toBool());
+  auto timer=w->findChild<QObject*>("refreshTimer");QVERIFY(timer);QVERIFY(timer->property("running").toBool());
+  w->requestActivate();QTRY_VERIFY(w->isActive());QCOMPARE(timer->property("interval").toInt(),8000);
+  QWindow other;other.show();other.requestActivate();QTRY_VERIFY(!w->isActive());QCOMPARE(timer->property("interval").toInt(),30000);
+  // Coming back looks at once instead of waiting for the next timed look.
+  QTemporaryDir tmp;qputenv("HIVE_FIXTURE_LOG",tmp.filePath("requests").toUtf8());auto restore=qScopeGuard([]{qunsetenv("HIVE_FIXTURE_LOG");});
+  QTest::qWait(300);w->requestActivate();QTRY_VERIFY(w->isActive());
+  auto looked=[&]{QFile log(tmp.filePath("requests"));return log.open(QIODevice::ReadOnly) && log.readAll().contains("summary");};
+  QTRY_VERIFY_WITH_TIMEOUT(looked(),3000);
+ }
+ void aRequestAnsweredByAnotherReplySaysWhichOne(){
+  Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
+  auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_VERIFY(w->property("started").toBool());
+  auto label=[&](const QVariantMap &target){QVariant shown;QMetaObject::invokeMethod(w,"deliveryLabel",Q_RETURN_ARG(QVariant,shown),Q_ARG(QVariant,target));return shown.toString();};
+  QCOMPARE(label({{"state","replied"},{"detail","Answered in #2131"}}),QString("answered in #2131"));
+  QCOMPARE(label({{"state","replied"},{"detail",""}}),QString("replied"));
+  QCOMPARE(label({{"state","unconfirmed"},{"detail","Answered in #5"}}),QString("no reply yet"));
+  QCOMPARE(label({{"state","waiting"}}),QString("working on it"));
+  QCOMPARE(label({{"state","something-new"}}),QString("something-new"));
+ }
  void windowHasNativeDragHandle(){
   Backend b;QQmlApplicationEngine e;e.rootContext()->setContextProperty("backend",&b);e.load(QUrl("qrc:/Main.qml"));QVERIFY(!e.rootObjects().isEmpty());
   auto w=qobject_cast<QQuickWindow*>(e.rootObjects().first());QTRY_VERIFY(w->property("started").toBool());

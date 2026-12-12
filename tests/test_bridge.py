@@ -273,6 +273,42 @@ f.write_text(json.dumps(all))
         # Without the assistant's program on this computer the button says why instead of failing later.
         with patch.object(bridge,'HOME',home),patch.dict(os.environ,dict(HOME=str(home),PATH=str(self.path/'empty'))):
             self.assertEqual(chats()['Alice']['why'],'Codex is not installed on this computer.')
+    def test_activity_opens_without_a_service_manager(self):
+        def absent(command,**options):
+            self.assertEqual(command[0],'systemctl');raise FileNotFoundError('systemctl')
+        with patch.object(bridge.subprocess,'run',absent):
+            status=bridge.handle(dict(op='health'))
+        self.assertEqual([(s['name'],s['state']) for s in status['services']],[(unit,'unavailable') for unit in bridge.UNITS])
+    def test_activity_asks_the_service_manager_once_for_all_services(self):
+        from types import SimpleNamespace
+        asked=[]
+        def one(command,**options):
+            asked.append(command);return SimpleNamespace(stdout='active\n'+'inactive\n'*(len(bridge.UNITS)-1),returncode=3)
+        with patch.object(bridge.subprocess,'run',one):
+            status=bridge.handle(dict(op='health'))
+        self.assertEqual(len(asked),1);self.assertEqual(asked[0][-len(bridge.UNITS):],list(bridge.UNITS))
+        self.assertEqual([s['state'] for s in status['services']],['active']+['inactive']*(len(bridge.UNITS)-1))
+        # An answer that does not cover every service is not matched to the wrong ones.
+        with patch.object(bridge.subprocess,'run',lambda command,**options:SimpleNamespace(stdout='active\n',returncode=0)):
+            self.assertEqual(bridge.active('one','two'),['unavailable','unavailable'])
+    def test_a_page_of_claude_chats_reads_the_session_records_once(self):
+        home=self.path/'home';records=home/'.config/Claude/claude-code-sessions/account';records.mkdir(parents=True)
+        (records/'local_one.json').write_text(json.dumps(dict(sessionId='local_chat-1',cliSessionId='cli-1',cwd='/work/one')))
+        (records/'local_two.json').write_text(json.dumps(dict(sessionId='local_chat-2',cwd='/work/two')))
+        (records/'local_nowhere.json').write_text(json.dumps(dict(sessionId='local_chat-4')))
+        (records/'local_bad.json').write_text('not json');(records/'local_list.json').write_text('[1]')
+        (home/'.claude/sessions').mkdir(parents=True)
+        (home/'.claude/sessions/s.json').write_text(json.dumps(dict(sessionId='cli-3',cwd='/work/three')))
+        with self.fixture.db as db:
+            db.executemany("INSERT INTO routes VALUES(?,'claude',?,?)",[('r1','chat-1','Cara'),('r2','cli-3','Dan'),('r3','chat-4','Eve')])
+            db.executemany("INSERT INTO connections VALUES('test',?,?,?)",[('c','r1','c.json'),('d','r2','d.json'),('e','r3','e.json')])
+        with patch.object(bridge,'HOME',home):
+            self.assertEqual(bridge.claude_folders(),{'cli-1':'/work/one','chat-1':'/work/one','chat-2':'/work/two','cli-3':'/work/three'})
+            self.assertEqual((bridge.chat_folder('claude','chat-2'),bridge.chat_folder('claude','unknown'),bridge.chat_folder('codex','chat-2')),('/work/two',None,None))
+            with patch.object(bridge,'claude_folders',wraps=bridge.claude_folders) as read:
+                chats={c['chat']:c['folder'] for c in bridge.handle(dict(op='connectors',room='test'))['chats']}
+        self.assertEqual(read.call_count,1)
+        self.assertEqual(chats,{'Alice':None,'Cara':'/work/one','Dan':'/work/three','Eve':None})
     def test_backup_status_reports_missing_folder(self):
         with patch.dict(bridge.BACKUPS,{'Chat board':(self.path/'none','board-*.db')}):
             status=bridge.handle(dict(op='health'))['backups']

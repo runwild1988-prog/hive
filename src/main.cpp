@@ -15,16 +15,18 @@
 #include "backend.h"
 int main(int argc,char **argv){
     ::umask(0077);
-    QGuiApplication app(argc,argv);app.setApplicationName("hive");app.setOrganizationName("Hive");app.setApplicationVersion("0.2.0");app.setDesktopFileName("hive");
+    QGuiApplication app(argc,argv);app.setApplicationName("hive");app.setOrganizationName("Hive");app.setApplicationVersion("0.2.1");app.setDesktopFileName("hive");
+    if(qEnvironmentVariableIsSet("HIVE_BEE_PANEL"))app.setApplicationName("hive-bee-preview");
     auto args=app.arguments();QString room;int pos=args.indexOf("--room");if(pos>=0 && pos+1<args.size())room=args[pos+1];
     QString view;pos=args.indexOf("--view");if(pos>=0 && pos+1<args.size())view=args[pos+1];
     QString chat;pos=args.indexOf("--chat");if(pos>=0 && pos+1<args.size())chat=args[pos+1];
     auto runtime=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    QLockFile lock(runtime+"/hive-app.lock");QLocalServer server;
+    const QString instance=qEnvironmentVariableIsSet("HIVE_BEE_PANEL")?"/hive-bee-preview":"/hive-app";
+    QLockFile lock(runtime+instance+".lock");QLocalServer server;
     bool testing=args.contains("--smoke");
     if(!testing){
-        if(!lock.tryLock(0)){QLocalSocket client;client.connectToServer(runtime+"/hive-app.sock");if(client.waitForConnected(2000)){client.write(QJsonDocument(QJsonObject{{"room",room},{"view",view},{"chat",chat}}).toJson(QJsonDocument::Compact)+"\n");client.waitForBytesWritten(1000);return 0;}return 1;}
-        QLocalServer::removeServer(runtime+"/hive-app.sock");server.listen(runtime+"/hive-app.sock");
+        if(!lock.tryLock(0)){QLocalSocket client;client.connectToServer(runtime+instance+".sock");if(client.waitForConnected(2000)){client.write(QJsonDocument(QJsonObject{{"room",room},{"view",view},{"chat",chat}}).toJson(QJsonDocument::Compact)+"\n");client.waitForBytesWritten(1000);return 0;}return 1;}
+        QLocalServer::removeServer(runtime+instance+".sock");server.listen(runtime+instance+".sock");
     }
     QQuickStyle::setStyle("Material");Backend backend;QQmlApplicationEngine engine;engine.rootContext()->setContextProperty("backend",&backend);engine.rootContext()->setContextProperty("initialRoom",room);engine.rootContext()->setContextProperty("initialView",view);engine.rootContext()->setContextProperty("initialChat",chat);
     engine.load(QUrl("qrc:/Main.qml"));if(engine.rootObjects().isEmpty())return 1;

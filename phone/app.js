@@ -4,6 +4,7 @@
 const $ = id => document.getElementById(id);
 const views = ['pair', 'home', 'chat'];
 let state = null, room = null, shown = [], stateTimer = 0, chatTimer = 0, sending = false, pendingRequest = '';
+let stateMark = '', roomMark = '', bubbles = new Map();
 
 function show(view) {
   for (const v of views) $(v).hidden = v !== view;
@@ -35,8 +36,13 @@ async function ask(path, body) {
   try { value = await reply.json(); } catch (e) { /* an empty or broken answer is handled below */ }
   if (reply.status === 401) { show('pair'); throw new Error(value.error || 'Pair this phone first.'); }
   if (!reply.ok) throw new Error(value.error || 'Hive on the computer could not do that. Try again.');
+  // An answer the phone looks at again and again carries a mark; sending it back next time gets "same" instead of
+  // the whole answer when nothing changed.
+  const mark = reply.headers.get('X-Hive-Mark');
+  if (mark) Object.defineProperty(value, 'mark', {value: mark});
   return value;
 }
+const have = mark => mark ? 'have=' + encodeURIComponent(mark) : '';
 
 function ago(iso) {
   if (!iso) return '';
@@ -69,8 +75,10 @@ $('pairForm').addEventListener('submit', async event => {
 // ── Home ────────────────────────────────────────────────────────────────────────────────────────
 async function loadState() {
   try {
-    state = await ask('api/state');
+    const got = await ask('api/state' + (state && stateMark ? '?' + have(stateMark) : ''));
     $('offline').hidden = true;
+    if (got.same) { renderHome(); if (room) seen(); return true; }      // nothing changed: only the "3m ago" labels move on
+    state = got; stateMark = got.mark || '';
   } catch (e) {
     if (!$('pair').hidden) return false;
     $('offline').textContent = e.message; $('offline').hidden = false;
@@ -78,7 +86,7 @@ async function loadState() {
   }
   renderHome();
   $('mic').hidden = !state.voice;
-  if (room) renderRoomHead();
+  if (room) { renderRoomHead(); seen(); }
   return true;
 }
 
@@ -166,8 +174,15 @@ function bubble(m) {
   return node;
 }
 
+// A message already on the page keeps its bubble: building it again would fetch its pictures from the computer again.
 function renderMessages(stick) {
-  const list = $('list'); list.replaceChildren(...shown.map(bubble));
+  const kept = new Map();
+  for (const m of shown) {
+    const sig = JSON.stringify([m.name, m.body, m.created, m.kind, m.readBy, m.files]), old = bubbles.get(m.id);
+    kept.set(m.id, old && old.sig === sig ? old : {sig: sig, node: bubble(m)});
+  }
+  bubbles = kept;
+  const list = $('list'); list.replaceChildren(...shown.map(m => kept.get(m.id).node));
   $('empty').hidden = shown.length > 0;
   $('older').hidden = !(shown.length && shown[0].id > 1 && shown.length >= 30);
   if (stick) $('thread').scrollTop = $('thread').scrollHeight;
@@ -177,7 +192,12 @@ async function loadMessages(first) {
   if (!room) return;
   const asked = room, thread = $('thread');
   let got;
-  try { got = (await ask('api/room?id=' + encodeURIComponent(asked))).messages; } catch (e) { return; }
+  try {
+    const answer = await ask('api/room?id=' + encodeURIComponent(asked) + (!first && roomMark ? '&' + have(roomMark) : ''));
+    if (room !== asked) return;
+    if (answer.same) return;              // nothing changed since the last look
+    got = answer.messages; roomMark = answer.mark || '';
+  } catch (e) { return; }
   if (room !== asked) return;
   const atBottom = first || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
   const fresh = !shown.length || !got.length || got[got.length - 1].id !== shown[shown.length - 1].id || got.some((m, i) => { const old = shown.find(s => s.id === m.id); return old && old.readBy.length !== m.readBy.length; });
@@ -186,8 +206,18 @@ async function loadMessages(first) {
   const earliest = got.length ? got[0].id : Infinity;
   shown = shown.filter(m => m.id < earliest).concat(got);
   renderMessages(atBottom);
-  const r = current();
-  if (r && r.unread && document.visibilityState === 'visible') { try { await ask('api/read', {room: asked}); r.unread = 0; } catch (e) { /* stays unread */ } }
+  await seen();
+}
+
+// What is on the screen in an open chat counts as read. The list of projects and the chat are fetched separately, so
+// this is checked after either: a message can reach the chat before the project list knows it is unread.
+let marking = false;
+async function seen() {
+  const r = current(), asked = room;
+  if (marking || !r || !r.unread || !shown.length || document.visibilityState !== 'visible') return;
+  marking = true;
+  try { await ask('api/read', {room: asked}); r.unread = 0; } catch (e) { /* stays unread */ }
+  marking = false;
 }
 
 $('older').addEventListener('click', async () => {
@@ -203,7 +233,7 @@ $('older').addEventListener('click', async () => {
 
 function openRoom(id, remember) {
   stopVoice(true);
-  room = id; shown = []; pendingRequest = '';
+  room = id; shown = []; pendingRequest = ''; roomMark = ''; bubbles = new Map();
   $('list').replaceChildren(); $('empty').hidden = true; $('sendProblem').hidden = true;
   $('text').value = localStorage.getItem('hive-draft-' + id) || ''; grow();
   show('chat'); room = id; renderRoomHead(); renderTray();
@@ -499,7 +529,7 @@ $('composer').addEventListener('submit', async event => {
 
 // ── Start ───────────────────────────────────────────────────────────────────────────────────────
 async function start() {
-  show('home');
+  show('home'); stateMark = '';
   if (!await loadState() && !$('pair').hidden) return;
   clearInterval(stateTimer);
   stateTimer = setInterval(() => { if (document.visibilityState === 'visible') loadState(); }, ((state && state.refresh) || 8) * 1000);

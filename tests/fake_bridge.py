@@ -2,7 +2,7 @@ import json,sys,time,os
 r=json.load(sys.stdin)
 if os.environ.get('HIVE_FIXTURE_LOG'):
  with open(os.environ['HIVE_FIXTURE_LOG'],'a') as f:f.write(json.dumps(r)+'\n')
-def group(id,name):return dict(id=id,name=name,issues=[],claims=[],responders=['Demo chat'])
+def group(id,name):return dict(id=id,name=name,issues=[],claims=[dict(id=7,title='Demo task',name='Demo chat',stale=False)] if os.environ.get('HIVE_FIXTURE_CLAIM') and id=='test' else [],responders=['Demo chat'])
 new=os.environ.get('HIVE_FIXTURE_NEW')  # a marker file: absent means this computer has not been set up
 ais=[dict(id='claude',name='Claude Code',found=True),dict(id='grok',name='Grok Build',found=bool(os.environ.get('HIVE_FIXTURE_GROK')),page='https://example.invalid/get',command='install-grok')]
 if r['op']=='heretic':value=dict(available=True,models=[],chats=[])

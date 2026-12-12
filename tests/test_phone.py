@@ -174,6 +174,31 @@ class Phone(unittest.TestCase):
         self.assertEqual(self.fixture.db.execute("SELECT state FROM deliveries WHERE ticket='wake-test'").fetchone()[0],'dismissed')
         self.assertEqual(self.ask('/api/state')[1]['rooms'][0]['issues'],[])
         self.assertEqual(self.ask('/api/room?id=nowhere')[0],400)
+    def test_looking_again_at_nothing_new_sends_almost_nothing(self):
+        self.paired();self.fixture.message(1)
+        for path in ('/api/room?id=test','/api/state'):
+            with self.subTest(path=path):
+                join='&' if '?' in path else '?'
+                status,first,reply=self.ask(path)
+                mark=reply.getheader('X-Hive-Mark')
+                self.assertEqual(status,200);self.assertRegex(mark,'^[0-9a-f]{16}$')
+                whole=int(reply.getheader('Content-Length'))
+                status,again,reply=self.ask(path+join+'have='+mark)
+                self.assertEqual((status,again),(200,dict(same=True)))
+                self.assertLess(int(reply.getheader('Content-Length')),whole//4)
+                self.assertIsNone(reply.getheader('X-Hive-Mark'))
+                # A wrong, empty or older mark gets the whole answer, as does a look without one.
+                for other in ('0'*16,'',mark[:-1],'x'):
+                    status,full,reply=self.ask(path+join+'have='+other)
+                    self.assertEqual((full,reply.getheader('X-Hive-Mark')),(first,mark),other)
+        # Something new: the same mark now gets the new answer and a new mark.
+        mark=self.ask('/api/room?id=test')[2].getheader('X-Hive-Mark')
+        self.ask('/api/post',dict(room='test',text='News',request='phone-news'))
+        status,changed,reply=self.ask('/api/room?id=test&have='+mark)
+        self.assertEqual([m['body'] for m in changed['messages']],['task 1','News'])
+        self.assertNotEqual(reply.getheader('X-Hive-Mark'),mark)
+        # The mark is no way in: an unpaired phone is still refused.
+        self.assertEqual(self.ask('/api/room?id=test&have='+mark,cookie='')[0],401)
     def test_a_file_in_the_chat_can_be_opened_and_nothing_else(self):
         self.paired()
         shared=self.fixture.path/'plan.txt';shared.write_text('Shared plan')

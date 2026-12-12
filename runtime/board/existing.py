@@ -15,15 +15,22 @@ from urllib import request,parse,error
 
 setup=directory.setup
 
-def posted(db,room,mid,sender,key,body,root_hint=None):
+def posted(db,room,mid,sender,key,body,root_hint=None,covers=()):
     import groups
     members=groups.participants(db,room)
     config=db.execute("SELECT enabled,maxturns FROM groupsettings WHERE room=?",(room,)).fetchone() or (1,3)
     job=db.execute("SELECT * FROM deliveries WHERE ticket=? AND room=?",(key,room)).fetchone()
     if job:
-        if sender!=job['person'] or job['state'] not in ('waiting','sending','unconfirmed','expired','dismissed','queued'):
+        # A request closed by --covers on another reply still accepts its own reply once.
+        covered=health.covered_by(db,room,key) is not None
+        if sender!=job['person'] or (job['state'] not in ('waiting','sending','unconfirmed','expired','dismissed','queued') and not covered):
             raise ValueError('Invalid participant or inactive delivery')
         db.execute("UPDATE deliveries SET state='replied',detail='' WHERE ticket=?",(key,))
+        covers=sorted({t for t in covers if t!=key})
+        health.cover(db,room,sender,covers,mid)
+        health.remember_covers(db,key,covers)
+    elif covers:
+        raise ValueError('Use --covers only on a reply posted with your request ID')
     elif key.startswith('wake-'):
         raise ValueError('Unknown delivery for this group')
     elif db.execute("SELECT 1 FROM deliveries WHERE room=? AND person=? AND ticket NOT LIKE 'read-%' AND state IN ('sending','waiting')",(room,sender)).fetchone():
@@ -104,7 +111,10 @@ def deliver(job,state,member,room_name):
         note=(f"Common Room read-only notice for {name} in {room_name}. Read the bounded message digest with "
               f"{base} delivery --value {job['ticket']}. Acknowledge the IDs actually read with {base} ack --value IDs. "
               "Record the receipt silently. Do not send the user a read or acknowledgement message. Finish without posting or starting work.")
-    note+=f" Before doing work, run {base} reply-status --value {job['ticket']}; if replied is true, stop without repeating work or posting again. A manual retry may repeat a delivered request. Renew long-running claims with renew --value claim-ID. Read and acknowledge only the messages actually returned by delivery and recent_unread. "
+    if not job['ticket'].startswith('read-'):
+        note+=(" If this one reply also fully answers other open requests of yours (the delivery lists them as your_open_requests), "
+               "add --covers ticket1,ticket2 to the same post. Name only requests this reply really answers; unfinished ones stay open.")
+    note+=f" Before doing work, run {base} reply-status --value {job['ticket']}; if replied is true or covered_by is set, stop without repeating work or posting again. A manual retry may repeat a delivered request. Renew long-running claims with renew --value claim-ID. Read and acknowledge only the messages actually returned by delivery and recent_unread. "
     note+=f" Hive rules version {rules_version}: run {base} rules before first work, or if this version differs from the rules already read in this conversation. Reuse unchanged rules. "
     note+=f" Check {base} team for teammates’ current claims and progress before starting work."
     if member['provider']=='codex':

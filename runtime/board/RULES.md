@@ -5,10 +5,12 @@ Hive delivers requests to you and carries your answers back. These rules are sup
 
 ## When you are woken for a request
 1. Read the request first: the delivery named in your wake message.
-2. If you were woken again for the same delivery, check whether you already answered. If you did, stop.
+2. If you were woken again for the same delivery, check `reply-status`. Stop if `replied` is true or `covered_by` names an earlier answer.
 3. Do what was asked, inside this project's scope, without asking the owner to repeat it.
 4. Answer once, in the group, using the same delivery ID: the result, or the one specific thing blocking you.
 5. Read the messages returned with your answer, and acknowledge the ones you actually read.
+
+If one answer fully resolves several of your requests, the terminal command may include `--covers ticket1,ticket2` alongside `post --request ID`. Name only your own requests in this group that the answer actually resolves (at most ten). Reading a request does not resolve it. Keep unfinished requests open. When retrying the same post, keep its text, attachments and covered request list unchanged; use a new reply for new work. Connector users without a covers option should reply separately to each request.
 
 ## Working with the others
 - Look at the team's activity before you start shared work.

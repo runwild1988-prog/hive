@@ -237,7 +237,10 @@ def run_connected(args,db):
         job=db.execute("SELECT person,state FROM deliveries WHERE ticket=? AND room=?",(args.value,room)).fetchone()
         if not job or job['person']!=me:raise ValueError("Unknown delivery for this chat")
         reply=db.execute("SELECT id FROM messages WHERE room=? AND sender=? AND request=?",(room,me,args.value)).fetchone()
-        return dict(replied=reply is not None,message_id=reply['id'] if reply else None,state=job['state'])
+        status=dict(replied=reply is not None,message_id=reply['id'] if reply else None,state=job['state'])
+        covering=None if reply else health.covered_by(db,room,args.value)
+        if covering is not None:status['covered_by']=covering
+        return status
     if args.action=="delivery":
         job=db.execute("SELECT root,mid,person FROM deliveries WHERE ticket=? AND room=?",(args.value,room)).fetchone()
         if not job or job['person']!=me:raise ValueError("Unknown delivery for this chat")
@@ -256,6 +259,9 @@ def run_connected(args,db):
         if result:
             result[-1]['rules_version']=rules()['version']
             result[-1]['team']=awareness.context(db,room)
+            if not args.value.startswith('read-'):
+                others=[dict(ticket=r[0],message=r[1]) for r in db.execute("SELECT ticket,mid FROM deliveries WHERE room=? AND person=? AND ticket LIKE 'wake-%' AND ticket!=? AND state IN ('waiting','sending','unconfirmed','queued') ORDER BY mid DESC LIMIT 10",(room,me,args.value))]
+                if others:result[-1]['your_open_requests']=others
             result[-1]['software_lookup']='Before downloading or building a tool, run hive-software --value with its name or capability to check this PC.'
             trigger=next((row for row in result if row['id']==job['mid']),None)
             if args.profile and trigger:
@@ -280,6 +286,8 @@ def run_connected(args,db):
             route_body="@"+args.to_chat
             body=route_body+" "+body
         key=args.request or uuid.uuid4().hex
+        covers=sorted({t.strip() for t in (getattr(args,"covers","") or "").split(",") if t.strip()}-{args.request})
+        if covers and action!="post":raise ValueError("Use --covers only on a reply posted with your request ID")
         if action in ("release","finish"):key=f"{action}-{int(body)}"
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -294,6 +302,8 @@ def run_connected(args,db):
                     if key!=f"{action}-{body}":raise ValueError("Request already used")
                     body=old["body"]
                 if old["body"]!=body or [a["name"] for a in attachments.items(db,room,old["id"])]!=[p.name for p in paths]: raise ValueError("Request already used")
+                # A repeat must name the same covered requests as the stored reply; coverage is never added or dropped on a repeat.
+                if ",".join(covers)!=health.requested_covers(db,key): raise ValueError("Request already used")
                 return dict(id=old["id"],recent_unread=recent_unread(db,room,me),team=awareness.context(db,room)) if args.profile else {"id":old["id"]}
             if args.profile and args.action=="post" and action=="update" and "@" in route_body:
                 from audience import recipients
@@ -309,7 +319,7 @@ def run_connected(args,db):
                 body=tasks.modify(db,room,me,action,body,mid)
             db.execute("INSERT INTO messages VALUES(?,?,?,NULL,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?)",(room,mid,me,body,key))
             if action!="post":db.execute("INSERT INTO post_kinds VALUES(?,?,?)",(room,mid,action))
-            elif not existing.posted(db,room,mid,me,key,route_body): groups.schedule(db,room,mid,me,route_body)
+            elif not existing.posted(db,room,mid,me,key,route_body,covers=covers): groups.schedule(db,room,mid,me,route_body)
             if args.action in ("post","wake"):awareness.enqueue(db,room,mid,me,route_body)
             elif action in ("claim","release","finish"):awareness.enqueue(db,room,mid,me,"")
             attachments.store(db,STATE,room,mid,paths)
@@ -338,6 +348,7 @@ if __name__=="__main__":
     ap.add_argument("--value-stdin",action="store_true",help="Read a large brief JSON value from standard input")
     ap.add_argument("--before",type=int)
     ap.add_argument("--to-chat",default="")
+    ap.add_argument("--covers",default="",help="On a reply posted with --request: other request IDs of yours that this reply fully answers")
     ap.add_argument("--attach",action="append",default=[])
     try:
         args=ap.parse_args()

@@ -83,6 +83,22 @@ void Backend::watchBoard(const QString &database){
     connect(watcher,&QFileSystemWatcher::directoryChanged,this,changed);
     rewatch();
 }
+#include <QEvent>
+#include <QDateTime>
+// An animation that never stops makes the whole window redraw at the screen's full rate, all day.
+// The window therefore asks to hear about use, and rests its motion a little after the last of it.
+void Backend::watchInput(){if(watchingInput)return;watchingInput=true;qApp->installEventFilter(this);}
+bool Backend::eventFilter(QObject *,QEvent *event){
+    switch(event->type()){
+    case QEvent::MouseMove:case QEvent::MouseButtonPress:case QEvent::Wheel:case QEvent::KeyPress:case QEvent::TouchBegin:case QEvent::TouchUpdate:case QEvent::TabletMove:{
+        // One event passes here several times on its way down; twice a second is plenty.
+        auto now=QDateTime::currentMSecsSinceEpoch();
+        if(now-lastInput>=500){lastInput=now;emit input();}
+        break;}
+    default:break;
+    }
+    return false;
+}
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusPendingCallWatcher>
@@ -176,3 +192,11 @@ void Backend::startVoice(int pauseSeconds){runVoice("listen",QString(),pauseSeco
 void Backend::finishVoice(){if(speech && speechState=="recording"){speechState="transcribing";emit voiceChanged();speech->write("stop\n");}}
 void Backend::speak(const QString &text){QTextDocument doc;doc.setMarkdown(text,QTextDocument::MarkdownNoHTML);runVoice("speak",doc.toPlainText());}
 void Backend::stopVoice(){if(!speech)return;auto p=speech;speech=nullptr;if(p->processId()>0)::kill(-p->processId(),SIGTERM);if(!p->waitForFinished(1000) && p->processId()>0){::kill(-p->processId(),SIGKILL);p->waitForFinished(1000);}speechState="idle";emit voiceChanged();}
+
+// Opt-in local extension: ordinary Hive starts without loading any Bee code.
+QString Backend::optionalPanel() const {
+    const QString path=qEnvironmentVariable("HIVE_BEE_PANEL");
+    const QFileInfo file(path);
+    if(path.isEmpty() || !file.isAbsolute() || !file.isFile() || !file.isReadable())return {};
+    return QUrl::fromLocalFile(file.absoluteFilePath()).toString();
+}

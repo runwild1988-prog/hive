@@ -35,6 +35,13 @@ if MIND.parent==HERE/'runtime':
                            ('HIVEDOT_WORKERS',kept(CONFIG_HOME/'workers.json',first/'workers.json')),('HIVEDOT_DISCOVERY',kept(CONFIG_HOME/'discovery.json',first/'discovery.json'))):
         os.environ.setdefault(variable,str(place))
 
+def active(*units):
+    """What the service manager says about each unit, in one question. 'unavailable' when it cannot be asked
+    (no systemd for this person, or no answer in time): a page must still open then."""
+    try:said=subprocess.run(['systemctl','--user','is-active',*units],capture_output=True,text=True,timeout=5).stdout.split()
+    except (OSError,subprocess.SubprocessError):said=[]
+    return said if len(said)==len(units) else ['unavailable']*len(units)
+
 def start_services():
     """Turn on message delivery and knowledge refresh for a packaged install. Returns a note when that could not be done."""
     if not SHIPPED or not all(Path('/usr/lib/systemd/user',unit).exists() for unit in UNITS):return ''
@@ -185,8 +192,7 @@ def guide(data):
         return found
     if not any(a['found'] for a in status['ais']):
         add('problem','No AI assistant is installed','Hive works with '+', '.join(a['name'] for a in status['ais'])+'. Each comes from its own maker and needs its own account. Install one, open it once and sign in.','assistants','Show how')
-    try:delivery=subprocess.run(['systemctl','--user','is-active',UNITS[0]],capture_output=True,text=True,timeout=3).stdout.strip() or 'unavailable'
-    except (OSError,subprocess.SubprocessError):delivery='unavailable'
+    delivery=active(UNITS[0])[0]
     if delivery!='active':
         add('problem','Messages are not being delivered','The background service that wakes assistants is not running ('+delivery+'). Requests you send will wait until it is started.','Activity','Open Activity')
     rooms=call('summary')['rooms']
@@ -234,18 +240,26 @@ def guide(data):
 
 ASSISTANTS={'claude':'Claude Code','codex':'Codex'}     # the assistants that can take a connector
 
-def chat_folder(provider,chat):
-    """The folder a chat works in. Claude Code keeps its connectors per folder; Codex keeps one list for all its chats."""
-    if provider!='claude':return None
+def claude_folders():
+    """The folder each Claude Code chat works in, by chat ID. The records are read once for a whole page of chats;
+    they can be several megabytes together."""
+    found={}
     for record in (HOME/'.config/Claude/claude-code-sessions').rglob('local_*.json'):
         try:data=json.loads(record.read_bytes())
         except (OSError,ValueError):continue
-        if chat in (data.get('cliSessionId'),str(data.get('sessionId') or '').removeprefix('local_')) and data.get('cwd'):return data['cwd']
+        if not isinstance(data,dict) or not data.get('cwd'):continue
+        for chat in (data.get('cliSessionId'),str(data.get('sessionId') or '').removeprefix('local_')):
+            if chat:found.setdefault(chat,data['cwd'])
     for record in (HOME/'.claude/sessions').glob('*.json'):
         try:data=json.loads(record.read_bytes())
         except (OSError,ValueError):continue
-        if data.get('sessionId')==chat and data.get('cwd'):return data['cwd']
-    return None
+        if isinstance(data,dict) and data.get('sessionId') and data.get('cwd'):found.setdefault(data['sessionId'],data['cwd'])
+    return found
+
+def chat_folder(provider,chat,known=None):
+    """The folder a chat works in. Claude Code keeps its connectors per folder; Codex keeps one list for all its chats."""
+    if provider!='claude':return None
+    return (claude_folders() if known is None else known).get(chat)
 
 def registered(provider,name,folder):
     """Which Hive connection a connector of this name uses in that assistant's own settings: '' when there is none, None when that cannot be read."""
@@ -270,6 +284,7 @@ def connectors(room_id):
     with closing(sqlite3.connect((room.STATE/'room.db').as_uri()+'?mode=ro',uri=True,timeout=3)) as db:
         rows=db.execute("SELECT r.label,r.provider,c.profile,r.chat,c.person FROM connections c JOIN routes r ON r.id=c.route WHERE c.room=? ORDER BY r.label",(room_id,)).fetchall()
     found=[]
+    folders=claude_folders() if any(row[1]=='claude' for row in rows) else {}
     for label,provider,profile,chat,person in rows:
         start=[sys.executable,str(server),'--profile',str(room.STATE/profile)]
         name='hive-'+room_id[:8]
@@ -277,7 +292,7 @@ def connectors(room_id):
         command={'claude':f'claude mcp add {name} -- {shlex.join(start)}','codex':f'codex mcp add {name} -- {shlex.join(start)}'}.get(provider)
         item=dict(chat=label,person=person,provider=provider,command=command,server=shlex.join(start),name=name,start=start,state='unsupported',can=False,why='',reach='',folder=None)
         if provider in ASSISTANTS:
-            folder=item['folder']=chat_folder(provider,chat)
+            folder=item['folder']=chat_folder(provider,chat,folders)
             has=registered(provider,name,folder)
             item['state']='unknown' if has is None else 'no' if not has else 'connected' if has==start[-1] else 'other'
             item['reach']=('every Claude Code chat opened in '+folder) if provider=='claude' and folder else 'every Codex chat on this computer' if provider=='codex' else ''
@@ -506,10 +521,7 @@ def handle(data):
     if op=='health':
         with closing(read_db()) as db:
             sources=[dict(r) for r in db.execute('SELECT source,last_ok,error FROM health ORDER BY error IS NULL,source')]
-        statuses=[]
-        for unit in UNITS:
-            p=subprocess.run(['systemctl','--user','is-active',unit],capture_output=True,text=True,timeout=3)
-            statuses.append(dict(name=unit,state=p.stdout.strip() or 'unavailable'))
+        statuses=[dict(name=unit,state=state) for unit,state in zip(UNITS,active(*UNITS))]
         backups=[]
         for label,(folder,pattern) in BACKUPS.items():
             try:found=sorted(folder.glob(pattern),key=lambda p:p.stat().st_mtime)
@@ -527,7 +539,8 @@ def handle(data):
         with closing(read_db()) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='worker_results'").fetchone():
                 reports=[dict(r,report=json.loads(r['report'])) for r in db.execute("SELECT room,worker,request,report FROM worker_results WHERE worker!='bee-health' ORDER BY rowid DESC LIMIT 60")]
-        return dict(catalog=[dict(name=n,rooms=worker_settings.load(n).get('rooms',[]),needsMedia=not worker_settings.load(n).get('host') and worker_settings.load(n).get('kind')!='file-inventory') for n in names],reports=reports,available=able)
+        jobs=[(n,worker_settings.load(n)) for n in names]       # each job's settings are read once
+        return dict(catalog=[dict(name=n,rooms=job.get('rooms',[]),needsMedia=not job.get('host') and job.get('kind')!='file-inventory') for n,job in jobs],reports=reports,available=able)
     if op=='worker-run':
         import worker_settings,importlib.util
         if importlib.util.find_spec('workers') is None:raise ValueError('Checking jobs are not part of this version of Hive yet.')

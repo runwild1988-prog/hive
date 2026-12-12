@@ -293,6 +293,13 @@ class Phone(BaseHTTPRequestHandler):
         if self.command!='HEAD':self.wfile.write(body)
     def answer(self,value,code=200,extra=()):self.send(code,json.dumps(value,ensure_ascii=False).encode(),extra=extra)
     def refuse(self,code,why):self.answer(dict(error=why),code)
+    def latest(self,value,have):
+        """Answer a phone that looks again every few seconds. Each answer carries a short mark of its content; a phone
+        that already holds exactly this answer says so with that mark and is told only that nothing changed, so an
+        open chat does not send the same page of messages over the phone's connection again and again."""
+        body=json.dumps(value,ensure_ascii=False).encode();mark=hashlib.sha256(body).hexdigest()[:16]
+        if have and hmac.compare_digest(str(have).encode(),mark.encode()):return self.answer(dict(same=True))
+        self.send(200,body,extra=[('X-Hive-Mark',mark)])
     def cookie(self):
         for part in (self.headers.get('Cookie') or '').split(';'):
             name,_,value=part.strip().partition('=')
@@ -375,8 +382,8 @@ class Phone(BaseHTTPRequestHandler):
             device=known(box,self.cookie())
             if not device:return self.refuse(401,'Pair this phone first.')
             ask=(self.command,url.path)
-            if ask==('GET','/api/state'):return self.answer(dict(overview(),phone=device['name'],voice=voice_ready()))
-            if ask==('GET','/api/room'):return self.answer(dict(messages=messages(query['id'],query.get('before'))))
+            if ask==('GET','/api/state'):return self.latest(dict(overview(),phone=device['name'],voice=voice_ready()),query.get('have'))
+            if ask==('GET','/api/room'):return self.latest(dict(messages=messages(query['id'],query.get('before'))),query.get('have'))
             if ask==('GET','/api/file'):
                 path,name,image=attachment(query['room'],query['mid'],query['n'])
                 kind=(mimetypes.guess_type(name)[0] if image else None) or 'application/octet-stream'
@@ -384,8 +391,8 @@ class Phone(BaseHTTPRequestHandler):
                 return self.send(200,path.read_bytes(),kind,[('Content-Disposition',('inline' if image else 'attachment')+f'; filename="{safe}"')])
             if ask==('POST','/api/upload'):return self.answer(self.keep(box,device['id']))
             if ask==('GET','/api/waiting'):
-                path=staged(box,device['id'],query['id'])
-                return self.send(200,path.read_bytes(),picture_kind(path.read_bytes()[:16])[1])
+                held=staged(box,device['id'],query['id']).read_bytes()
+                return self.send(200,held,picture_kind(held[:16])[1])
             if ask==('POST','/api/unattach'):
                 try:shutil.rmtree(staged(box,device['id'],body.get('id')).parent,ignore_errors=True)
                 except ValueError:pass                     # already gone

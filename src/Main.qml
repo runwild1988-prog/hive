@@ -21,7 +21,8 @@ ApplicationWindow {
     }
     // A restrained cyber-terminal palette drawn from the original bee artwork.
     property int providerRevision:0
-    onActiveChanged:if(active)providerRevision++
+    // Coming back to the window: look at once, since the timed look is slower while it is not in use.
+    onActiveChanged:if(active){providerRevision++;noticed();refresh()}
     property bool jokerMode: backend.preference("jokerMode")==="1"
     property bool reducedMotion: backend.preference("reducedMotion")==="1"
     onJokerModeChanged: {
@@ -55,7 +56,8 @@ ApplicationWindow {
     component WorkBee: Item {
         id:workerBee
         property int count:0
-        readonly property bool animate:app.active && !app.reducedMotion && visible
+        // Only while someone is at the window: an endless animation redraws the whole window at the screen's rate.
+        readonly property bool animate:app.active && app.attended && !app.reducedMotion && visible
         implicitWidth:32;implicitHeight:32;visible:count>0
         // Reuse the actual logo, so the activity mark stays recognizable at small sizes.
         Item {id:bee;anchors.horizontalCenter:parent.horizontalCenter;width:28;height:28;y:2
@@ -71,6 +73,11 @@ ApplicationWindow {
         ToolTip.text:qsTr("%1 active task claims — reported work, not live model activity").arg(count)
         Accessible.name:ToolTip.text
     }
+    // Decorative motion rests a little after the last pointer or key use, and resumes with the next.
+    property bool attended:false
+    property int restAfter:20000
+    function noticed(){attended=true;attention.restart()}
+    Timer {id:attention;interval:app.restAfter;onTriggered:app.attended=false}
     // Short decorative displacement, never a flashing full-window effect.
     property bool glitch:false
     Timer {id:jokerTimer;interval:18000+Math.random()*27000;running:app.jokerMode && !app.reducedMotion && app.active;repeat:true
@@ -81,6 +88,7 @@ ApplicationWindow {
     // ── Where you are ────────────────────────────────────────────────────────
     // Main views: Home, Chat, Knowledge, Workers, Activity. Pages opened from them: Record, Result, Settings, NewProject.
     // Welcome is shown once, on a computer where Hive has not been set up yet.
+    readonly property string beePanelSource:backend.optionalPanel
     property string page:"Chat"
     property bool started:false      // false until we know this install is set up
     property string ownerName:""     // the person this install belongs to
@@ -96,6 +104,7 @@ ApplicationWindow {
 
     // ── Data from the local services ────────────────────────────────────────
     property var summary:({rooms:[],total:0})
+    property string summaryText:""
     property var projects:({})          // group id → the knowledge project it is indexed under
     property var messages:[]
     property var found:null             // chat search results, or null when showing the conversation
@@ -161,6 +170,12 @@ ApplicationWindow {
         "x299-video-decode":[qsTr("Video decode on X299"),qsTr("Decodes a final video on the X299 server to confirm it plays end to end.")]})
 
     // ── Small helpers ───────────────────────────────────────────────────────
+    // How one assistant stands on a request. A request its assistant named as answered by another reply says which one.
+    function deliveryLabel(t){
+        let covered=/^Answered in #(\d+)$/.exec(String((t && t.detail) || ""))
+        if(t && t.state==="replied" && covered)return qsTr("answered in #%1").arg(covered[1])
+        return t?(stateLabels[t.state] || t.state):""
+    }
     function unread(id){return (summary.unread || []).filter(r=>r.room===id).reduce((n,r)=>n+r.n,0)}
     function age(seconds){return seconds>86400?Math.floor(seconds/86400)+"d":seconds>3600?Math.floor(seconds/3600)+"h":Math.floor(seconds/60)+"m"}
     function ago(iso){let t=Date.parse(iso || "");return t?age(Math.max(60,(Date.now()-t)/1000)):""}
@@ -284,6 +299,7 @@ ApplicationWindow {
     }
     function setPage(name){
         if(name==="Heretic" && !jokerMode)name="Home"
+        if(name==="Bee" && !beePanelSource)name="Home"
         page=name
         if(name==="Home")loadHome()
         if(name==="Briefs")api("briefs",{op:"briefs",room:roomId})
@@ -391,7 +407,7 @@ ApplicationWindow {
         noteDialog.open()
     }
 
-    Component.onCompleted:api("setup-status",{op:"setup-status"})
+    Component.onCompleted:{backend.watchInput();api("setup-status",{op:"setup-status"})}
     onClosing:close=>{
         saveDraft()
         // A brief can be a million characters of someone's work; closing the window must not drop it silently.
@@ -399,7 +415,9 @@ ApplicationWindow {
         if(busy || workerBusy){close.accepted=false;say(qsTr("A request is still running. Wait for it to finish, or stop the local worker from Workers before closing."),true)}
     }
     onFilesChanged:saveDraft()
-    Timer {interval:8000;repeat:true;running:true;onTriggered:app.refresh()}
+    // Board changes arrive at once through the file watch; this timed look only keeps ages and service states current,
+    // so it can be slower while the window is not the one in use.
+    Timer {objectName:"refreshTimer";interval:app.active?8000:30000;repeat:true;running:true;onTriggered:app.refresh()}
     // Several writes arrive together when a chat replies; wait a moment and refresh once.
     Timer {id:changeDelay;interval:400;onTriggered:app.refresh()}
     Timer {id:searchDelay;interval:350;onTriggered:app.search()}
@@ -415,11 +433,12 @@ ApplicationWindow {
     Connections {
         target:backend
         function onBoardChanged(){changeDelay.restart()}
+        function onInput(){app.noticed()}
         function onFilesSelected(paths){if(app.pickerTarget==="worker")mediaInput.text=paths[0] || "";else app.files=app.files.concat(paths);app.pickerTarget="chat"}
         function onNavigate(room,view,chat){
             if(app.busy){app.say(qsTr("Please wait for the current change to finish"),true);return}
             if(room)app.openRoom(room)
-            if(["Home","Chat","Knowledge","Workers","Activity","Heretic"].includes(view))app.showPage(view)
+            if(["Home","Chat","Knowledge","Workers","Activity","Heretic","Bee"].includes(view))app.showPage(view)
             if(view==="Settings")app.editGroup(false)
             if(chat && !composer.text.startsWith("@"+chat+" "))composer.text="@"+chat+" "+composer.text
         }
@@ -480,12 +499,13 @@ ApplicationWindow {
             }
             if(value.error){app.say(value.error,true);return}
             if(tag==="summary"){
-                app.summary=value
+                // An unchanged answer is not applied again: every list that shows it would be rebuilt for nothing.
+                if(json!==app.summaryText){app.summaryText=json;app.summary=value}
                 if(!app.roomId && value.rooms.length){
                     let last=backend.preference("lastRoom")
                     let first=(typeof initialRoom!=="undefined" && value.rooms.some(r=>r.id===initialRoom))?initialRoom:(value.rooms.some(r=>r.id===last)?last:app.sortedRooms[0].id)
                     app.enterRoom(first)
-                    if(!app.initialDone && typeof initialView!=="undefined" && ["Knowledge","Workers","Activity","Heretic"].includes(initialView))app.setPage(initialView)
+                    if(!app.initialDone && typeof initialView!=="undefined" && ["Knowledge","Workers","Activity","Heretic","Bee"].includes(initialView))app.setPage(initialView)
                     if(!app.initialDone && typeof initialView!=="undefined" && initialView==="Settings")app.editGroup(false)
                     if(!app.initialDone && typeof initialChat!=="undefined" && initialChat && !composer.text.startsWith("@"+initialChat+" "))composer.text="@"+initialChat+" "+composer.text
                     app.initialDone=true
@@ -537,7 +557,7 @@ ApplicationWindow {
                 let did=app.commandAction
                 if(value.id && ["post","update"].includes(did) && app.roomId===app.commandRoom && composer.text===app.sentText && JSON.stringify(app.files)===app.sentFiles){composer.clear();app.files=[];app.requestId="";app.saveDraft()}
                 if(did==="start-project"){
-                    app.summary=Object.assign({},app.summary,{rooms:app.summary.rooms.concat([{id:value.room,name:value.name,claims:[],issues:[],responders:[]}])})
+                    app.summaryText="";app.summary=Object.assign({},app.summary,{rooms:app.summary.rooms.concat([{id:value.room,name:value.name,claims:[],issues:[],responders:[]}])})
                     app.trail=[];app.ahead=[]
                     app.enterRoom(value.room);app.page="Chat"
                     if(value.draft){composer.text=value.draft;composer.forceActiveFocus()}
@@ -688,7 +708,7 @@ ApplicationWindow {
                     Action {objectName:"reduceMotion";text:app.reducedMotion?qsTr("Still"):qsTr("Motion");highlighted:app.reducedMotion;onClicked:app.reducedMotion=!app.reducedMotion;Accessible.name:qsTr("Toggle reduced motion")}
                 }
                 GridLayout {Layout.fillWidth:true;columns:2;rowSpacing:0;columnSpacing:4
-                    Repeater {model:["Home","Chat","Knowledge","Workers","Activity"]
+                    Repeater {model:app.beePanelSource?["Home","Chat","Knowledge","Workers","Activity","Bee"]:["Home","Chat","Knowledge","Workers","Activity"]
                         Action {
                             required property string modelData
                             objectName:"nav"+modelData;Layout.fillWidth:true;Layout.columnSpan:modelData==="Home"?2:1;implicitHeight:40
@@ -751,6 +771,7 @@ ApplicationWindow {
                         text:app.page==="Chat"?app.roomName:app.page==="Record"?qsTr("Knowledge record"):app.page==="Result"?qsTr("Worker result"):app.page==="Settings"?qsTr("Settings · %1").arg(app.roomName):app.page==="NewProject"?qsTr("New project"):app.page==="Welcome"?qsTr("Welcome to Hive"):qsTr(app.page)}
                     Small {Layout.fillWidth:true;elide:Text.ElideRight;maximumLineCount:1;wrapMode:Text.NoWrap
                         text:app.page==="Chat"?qsTr("hive / chat  ·  shared context, existing conversations")
+                            :app.page==="Bee"?(beePanel.item && beePanel.item.windowSubtitle!==undefined?beePanel.item.windowSubtitle:qsTr("Local test chat and tasks · regular Bee stays separate"))
                             :app.page==="Heretic"?qsTr("Cloud coding · choose a model and work here.")
                             :app.page==="Home"?qsTr("What needs you first, then who is doing what.")
                             :app.page==="Briefs"?qsTr("Long documents kept with %1").arg(app.roomName)
@@ -764,7 +785,7 @@ ApplicationWindow {
                 Action {visible:app.page==="Chat";text:app.chatSearchOpen?qsTr("Close search"):qsTr("Search chat");enabled:!!app.roomId;onClicked:{if(app.chatSearchOpen)app.closeChatSearch();else{app.chatSearchOpen=true;chatSearch.forceActiveFocus()}}}
                 Action {objectName:"openBriefs";visible:app.page==="Chat";text:qsTr("Briefs");enabled:!!app.roomId;ToolTip.visible:hovered;ToolTip.text:qsTr("Long documents kept with this project");onClicked:app.openBriefs()}
                 Action {visible:app.page==="Chat";text:qsTr("Group settings");enabled:!app.busy && !!app.roomId;onClicked:app.editGroup(false)}
-                Action {visible:!app.subPage && app.started;text:qsTr("Refresh");onClicked:{app.refresh();if(app.page==="Knowledge")app.search()}}
+                Action {visible:!app.subPage && app.started;text:qsTr("Refresh");onClicked:{if(app.page==="Bee" && beePanel.item){beePanel.item.refresh();return;}app.refresh();if(app.page==="Knowledge")app.search()}}
             }
             Rectangle {
                 visible:!!app.notice;Layout.fillWidth:true;implicitHeight:noticeRow.implicitHeight+12;color:app.noticeIsError?"#3d2039":"#1b3040";radius:8
@@ -775,6 +796,14 @@ ApplicationWindow {
                 }
             }
 
+            Loader {
+                id:beePanel;objectName:"beePanel";visible:app.page==="Bee";Layout.fillWidth:true;Layout.fillHeight:true
+                // Once opened, retain the connection and draft when navigating away.
+                property bool opened:false
+                onVisibleChanged:if(visible)opened=true
+                active:opened && !!app.beePanelSource;source:active?app.beePanelSource:""
+            }
+            Label {visible:app.page==="Bee" && beePanel.status===Loader.Error;Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("The optional Bee panel could not load. Other Hive views are still available.")}
             Heretic {visible:app.jokerMode && app.page==="Heretic";Layout.fillWidth:true;Layout.fillHeight:true}
 
             // ── Chat ────────────────────────────────────────────────────────
@@ -792,7 +821,7 @@ ApplicationWindow {
                 }
                 Small {
                     Layout.fillWidth:true;visible:(app.selectedRoom.wakeTargets || []).length>0
-                    text:qsTr("Latest request #%1 → %2").arg(app.selectedRoom.wake?app.selectedRoom.wake.mid:"").arg((app.selectedRoom.wakeTargets || []).map(t=>t.target.split(" · ")[0]+": "+(app.stateLabels[t.state] || t.state)).join("   ·   "))
+                    text:qsTr("Latest request #%1 → %2").arg(app.selectedRoom.wake?app.selectedRoom.wake.mid:"").arg((app.selectedRoom.wakeTargets || []).map(t=>t.target.split(" · ")[0]+": "+app.deliveryLabel(t)).join("   ·   "))
                 }
                 Small {
                     objectName:"noProjects";visible:app.started && !app.roomId && !app.summary.rooms.length;Layout.fillWidth:true;font.pixelSize:14;topPadding:20
@@ -1468,7 +1497,7 @@ ApplicationWindow {
         ColumnLayout {width:parent.width
             CheckBox {id:plainMessages;text:qsTr("Show messages as plain text, without headings, lists and code formatting")}
             Label {text:qsTr("Optional CCW attachment")}
-            Small {Layout.fillWidth:true;text:qsTr("Enter your CCW address to show an Open CCW shortcut. Leave blank to keep it detached. Bee is not part of this app.")}
+            Small {Layout.fillWidth:true;text:qsTr("Enter your CCW address to show an Open CCW shortcut. Leave blank to keep it detached. Bee is an optional local extension.")}
             TextField {id:ccwAddress;Layout.fillWidth:true;placeholderText:"http://127.0.0.1:…"}
             Button {objectName:"openPhone";text:qsTr("Hive on your phone…");onClicked:{appSettings.reject();phoneDialog.open()}}
             Small {text:qsTr("Hive runs locally. Closing this window does not stop its services.")}

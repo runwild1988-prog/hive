@@ -24,13 +24,34 @@ def projects(root,container=False,excluded=()):
     found={}
     excluded=set(excluded)
     def catalog(folder):
+        # Every file under a project is looked at each time this runs, so use what the folder listing already
+        # says about an entry (link, folder or file) instead of asking the disk again for each one.
         paths=[]
-        for directory,dirs,names in os.walk(folder,followlinks=False):
-            dirs[:]=[n for n in dirs if visible(n) and not (Path(directory)/n).is_symlink() and
-                     not (Path(directory)/n/'pyvenv.cfg').is_file()]
-            for name in names:
-                if not (Path(directory)/name).is_symlink() and visible(name) and (Path(name).suffix.lower() in EXT or name.lower() in MARKERS or name.lower().startswith('readme')):
-                    paths.append(str((Path(directory)/name).relative_to(folder)))
+        pending=[(str(folder),'')]
+        while pending:
+            directory,prefix=pending.pop()
+            names=[];below=[];environment=False
+            try:
+                with os.scandir(directory) as stream:
+                    for entry in stream:
+                        name=entry.name
+                        try:
+                            if name=='pyvenv.cfg' and entry.is_file():environment=True
+                            if entry.is_symlink():continue
+                            folderlike=entry.is_dir(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if folderlike:
+                            if visible(name):below.append(name)
+                        elif visible(name):
+                            lower=name.lower()
+                            if os.path.splitext(lower)[1] in EXT or lower in MARKERS or lower.startswith('readme'):names.append(prefix+name)
+            except OSError:
+                continue
+            # A Python environment is somebody else's code, not this project's: nothing in it or below it is listed.
+            if environment and prefix:continue
+            paths.extend(names)
+            pending.extend((os.path.join(directory,name),prefix+name+'/') for name in below)
         return sorted(paths)
     def discover(folder,depth,forced):
         info=folder.stat()

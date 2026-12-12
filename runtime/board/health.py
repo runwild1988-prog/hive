@@ -11,6 +11,10 @@ DEFAULTS = dict(read_delay=0, reply_timeout=300, expiry_hours=168, claim_hours=4
 SIGN_IN='Claude is signed out on this computer; waiting to send. Open a terminal and run: claude auth login'
 SIGN_IN_OLD='Claude sign-in expired; run claude auth login, then retry this wake'
 SIGN_IN_WARN_DAYS=3
+# A chat that was busy can answer several requests in one post, filed under the ticket of one of them. It may name the
+# other requests that post fully answers (post --covers). Only requests named that way are closed: a read receipt or a
+# later reply is never taken as proof that an older request was answered. The covering reply is kept in delivery_audit.
+COVERED='Answered in #'
 
 def connect(path):
     db=sqlite3.connect(path.as_uri()+'?mode=rw',uri=True,timeout=15)
@@ -23,6 +27,11 @@ def setup(db):
     db.execute('CREATE TABLE IF NOT EXISTS delivery_audit(ticket TEXT,action TEXT,created REAL,detail TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS claim_renewals(room TEXT,claim_id INTEGER,updated REAL,PRIMARY KEY(room,claim_id))')
     db.execute('CREATE TABLE IF NOT EXISTS read_batch(ticket TEXT,mid INTEGER,PRIMARY KEY(ticket,mid))')
+    # Keep dispatcher polls and reply checks bounded as completed history grows.
+    db.execute('CREATE INDEX IF NOT EXISTS delivery_audit_ticket_action ON delivery_audit(ticket,action)')
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deliveries'").fetchone():
+        db.execute('CREATE INDEX IF NOT EXISTS deliveries_state_route ON deliveries(state,route)')
+        db.execute('CREATE INDEX IF NOT EXISTS deliveries_room_person_state ON deliveries(room,person,state)')
 
 def settings(db,room):
     return dict(DEFAULTS,**dict(db.execute('SELECT key,value FROM room_limits WHERE room=?',(room,))))
@@ -89,6 +98,37 @@ def maintain(db):
         db.execute("""UPDATE deliveries SET state='expired',detail='Confirmation expired; history retained; review before retry'
             WHERE room=? AND state='unconfirmed' AND started>0 AND started<?""",(room,now-cfg['expiry_hours']*3600))
 
+
+def cover(db,room,person,tickets,mid):
+    """Close the open work requests that this chat names as answered by its reply #mid. Returns the tickets closed."""
+    if len(tickets)>10:raise ValueError('Name at most 10 requests in --covers')
+    closed=[]
+    for ticket in tickets:
+        row=db.execute('SELECT person,state FROM deliveries WHERE room=? AND ticket=?',(room,ticket)).fetchone()
+        if not row or row['person']!=person or not ticket.startswith('wake-'):
+            raise ValueError('--covers accepts only this chat\u2019s own work requests in this group')
+        # Already answered or covered: nothing to do. An owner dismissal is the owner's decision and stays.
+        if row['state'] not in ('waiting','sending','unconfirmed','expired','queued'):continue
+        db.execute("UPDATE deliveries SET state='replied',detail=? WHERE ticket=?",(COVERED+str(mid),ticket))
+        db.execute('INSERT INTO delivery_audit VALUES(?,?,?,?)',(ticket,'covered',time.time(),str(mid)))
+        closed.append(ticket)
+    return closed
+
+def remember_covers(db,ticket,tickets):
+    """Keep what a reply asked to cover, so that a repeat of the same post can be told from a changed one."""
+    if tickets:db.execute('INSERT INTO delivery_audit VALUES(?,?,?,?)',(ticket,'covers',time.time(),','.join(tickets)))
+
+def requested_covers(db,ticket):
+    """The normalized --covers list stored with the reply to this ticket; empty when it named none."""
+    row=db.execute("SELECT detail FROM delivery_audit WHERE ticket=? AND action='covers' ORDER BY rowid DESC LIMIT 1",(ticket,)).fetchone()
+    return row[0] if row else ''
+
+def covered_by(db,room,ticket):
+    """The reply that a chat named as answering this request, or None. Not the same as the request's own reply."""
+    row=db.execute("SELECT state,detail FROM deliveries WHERE room=? AND ticket=?",(room,ticket)).fetchone()
+    if not row or row['state']!='replied' or not (row['detail'] or '').startswith(COVERED):return None
+    try:return int(row['detail'][len(COVERED):])
+    except ValueError:return None
 
 def reconcile_reads(db):
     db.execute("""UPDATE deliveries SET state='read',detail='' WHERE ticket LIKE 'read-%'

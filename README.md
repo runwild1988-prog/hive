@@ -13,10 +13,10 @@ Everything is kept on your computer. Hive has no account and no server of its ow
 
 ## Install
 
-Download the package file `hive-0.2.0-1-x86_64.pkg.tar.zst` from this project's Releases page. Open a terminal in the folder that holds it and run:
+Download the package file `hive-0.2.1-1-x86_64.pkg.tar.zst` from this project's Releases page. Open a terminal in the folder that holds it and run:
 
 ```sh
-sudo pacman -U hive-0.2.0-1-x86_64.pkg.tar.zst
+sudo pacman -U hive-0.2.1-1-x86_64.pkg.tar.zst
 ```
 
 Then open **Hive** from your application launcher.

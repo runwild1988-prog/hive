@@ -26,6 +26,7 @@ VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # newest fi
 FALLBACK_RULES = """How this Hive group works
 - You are one member of a project group with its owner (a person) and other AI assistants. Act only as yourself.
 - When you are woken for a request: read it (hive_delivery), do the work inside the project's scope without asking the owner to repeat it, then answer once in the group (hive_reply) with the result or a specific blocker.
+- If one answer fully resolves several of your open requests, name the others in covers on hive_reply. Never name a request that is not finished; reading a request does not resolve it.
 - Before shared work, look at hive_team and take the task with hive_claim. Finish or release it afterwards. Renew it during long work.
 - Progress notes go through hive_post with wake=false. Wake another assistant only when you need it to act.
 - Attach local files with attachments on hive_post or hive_reply: up to eight absolute paths, 64 MiB total. Recipients receive local paths; interpreting a document or video requires their own tools.
@@ -62,15 +63,16 @@ def tool(name, description, *fields):
 
 
 CLAIM = ("claim_id", {"type": "integer", "description": "The task's number, as hive_team or hive_claim returned it."}, True)
+COVERS = ("covers", {"type": "array", "items": {"type": "string"}, "maxItems": 10, "description": "Only when this one answer also fully answers other open requests of yours: their delivery IDs (hive_delivery lists them as your_open_requests). They are then closed as answered by this reply. Leave out any request that is not finished."}, False)
 ATTACHMENTS = ("attachments", {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "Absolute paths to local files to copy into this message. Up to 8 files, 64 MiB total. Recipients receive local paths; videos open externally."}, False)
 TOOLS = [
     tool("hive_rules", "How this Hive group works: what to do when woken, how to take tasks, when to wake others. Read once before your first action."),
     tool("hive_delivery", "Read the request you were woken for, with the messages that led to it and current team activity. Do this first.",
          text("ticket", "The delivery ID from your wake message (starts with wake- or read-).")),
-    tool("hive_reply_status", "Whether you already answered a request. Check before repeating work after a retry.",
+    tool("hive_reply_status", "Whether you already answered a request (replied), or named it as answered by another reply of yours (covered_by). Check before repeating work after a retry.",
          text("ticket", "The delivery ID from your wake message.")),
     tool("hive_reply", "Answer the request you were woken for, once: the result, or the specific thing blocking you. Returns messages that arrived meanwhile.",
-         text("ticket", "The delivery ID you are answering."), text("text", "Your answer, up to 20,000 characters."), ATTACHMENTS),
+         text("ticket", "The delivery ID you are answering."), text("text", "Your answer, up to 20,000 characters."), ATTACHMENTS, COVERS),
     tool("hive_inbox", "Up to ten unread messages in your group, oldest first."),
     tool("hive_ack", "Mark messages as read. Only the ones you actually read.",
          ("ids", {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 100, "description": "Message numbers."}, True)),
@@ -107,15 +109,22 @@ class Hive:
     def board(self, action, value="", piped=None, **options):
         """One board command as this chat. `piped` sends a large value on standard input, since a command line has a size limit."""
         command = [sys.executable, str(board_folder() / "room.py"), "--profile", self.profile, action]
-        command += ["--value-stdin"] if piped is not None else ["--value", str(value)]
+        # Each value is joined to its option name: given on its own, a text that starts with a dash and has no
+        # space in it ("-done", or a list written "-one") would be taken for an option and the command refused.
+        command += ["--value-stdin"] if piped is not None else ["--value=" + str(value)]
         for name, option in options.items():
             if name == "attach":
                 if not isinstance(option, list) or len(option)>8 or any(not isinstance(p,str) or not Path(p).is_absolute() for p in option):
                     raise ValueError("Attachments must be up to eight absolute local file paths")
                 for path in option:
-                    command += ["--attach", path]
+                    command += ["--attach=" + path]
+            elif name == "covers":
+                if not isinstance(option, list) or len(option)>10 or any(not isinstance(t,str) or not t.startswith("wake-") or "," in t for t in option):
+                    raise ValueError("covers must be up to ten of your own request IDs, each starting with wake-")
+                if option:
+                    command += ["--covers=" + ",".join(option)]
             elif option:
-                command += ["--" + name, str(option)]
+                command += ["--" + name + "=" + str(option)]
         done = subprocess.run(command, input=piped, capture_output=True, text=True, timeout=120)
         try:
             answer = json.loads(done.stdout)
@@ -133,7 +142,7 @@ class Hive:
         if name == "hive_reply_status":
             return self.board("reply-status", a["ticket"])
         if name == "hive_reply":
-            return self.board("post", a["text"], request=a["ticket"], attach=a.get("attachments", []))
+            return self.board("post", a["text"], request=a["ticket"], attach=a.get("attachments", []), covers=a.get("covers", []))
         if name == "hive_inbox":
             return self.board("inbox")
         if name == "hive_ack":
@@ -179,11 +188,13 @@ def answer(hive, message):
     def fail(code, why):
         return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": why}}
     params = message.get("params") or {}
+    if not isinstance(params, dict):
+        return fail(-32602, "Parameters must be an object")
     if method == "initialize":
         asked = params.get("protocolVersion")
         return ok({"protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
                    "capabilities": {"tools": {}},
-                   "serverInfo": {"name": "hive", "version": "0.2.0"},
+                   "serverInfo": {"name": "hive", "version": "0.2.1"},
                    "instructions": rules()})
     if method == "ping":
         return ok({})
@@ -191,6 +202,8 @@ def answer(hive, message):
         return ok({"tools": TOOLS})
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            return fail(-32602, "Arguments must be an object")
         known = next((t for t in TOOLS if t["name"] == name), None)
         if not known:
             return fail(-32602, f"Unknown tool: {name}")

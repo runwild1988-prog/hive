@@ -6,9 +6,11 @@
 #include <QFileSystemWatcher>
 class Backend : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString optionalPanel READ optionalPanel CONSTANT)
     Q_PROPERTY(QString voiceState READ voiceState NOTIFY voiceChanged)
 public:
     using QObject::QObject;
+    QString optionalPanel() const;
     ~Backend();
     QString voiceState() const {return speechState;}
     Q_INVOKABLE void startVoice(int pauseSeconds=2);
@@ -31,6 +33,8 @@ public:
     Q_INVOKABLE void setPreference(const QString &key,const QString &value);
     // Tell the window the moment the board file changes, so new messages do not wait for the next timed refresh.
     Q_INVOKABLE void watchBoard(const QString &database);
+    // Tell the window when the person uses it (pointer or keys), so decorative motion can rest when nobody is there.
+    Q_INVOKABLE void watchInput();
 signals:
     void voiceChanged();
     void voiceTiming(double seconds,double remaining);
@@ -40,6 +44,9 @@ signals:
     void navigate(QString room,QString view,QString chat);
     void filesSelected(QStringList paths);
     void boardChanged();
+    void input();
+protected:
+    bool eventFilter(QObject *watched,QEvent *event) override;
 private slots:
     void fileResponse(uint response,const QVariantMap &results);
 private:
@@ -50,4 +57,6 @@ private:
     QFileSystemWatcher *watcher=nullptr;
     QString board;
     void rewatch();
+    bool watchingInput=false;
+    qint64 lastInput=0;
 };
